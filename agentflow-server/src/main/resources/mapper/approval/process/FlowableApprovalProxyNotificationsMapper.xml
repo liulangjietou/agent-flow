@@ -8,7 +8,7 @@
         JOIN organization_person substitute ON substitute.tenant_id=p.tenant_id AND substitute.id=p.substitute_id
         JOIN approval_definition d ON d.tenant_id=p.tenant_id AND d.id=p.definition_id AND d.status='PUBLISHED'
         JOIN approval_application a ON a.tenant_id=d.tenant_id AND a.process_key=d.process_key
-            AND a.definition_version=d.version AND a.status='IN_APPROVAL'
+            AND (p.scope='PROCESS' OR a.definition_version=d.version) AND a.status='IN_APPROVAL'
         JOIN approval_submission_round r ON r.tenant_id=a.tenant_id AND r.application_id=a.id
             AND r.round_no=a.round_no AND r.status='IN_APPROVAL'
         JOIN ACT_RU_TASK t ON t.PROC_INST_ID_=r.process_instance_id AND t.TENANT_ID_=r.tenant_id
@@ -35,7 +35,7 @@
         JOIN organization_person substitute ON substitute.tenant_id=p.tenant_id AND substitute.id=p.substitute_id
         JOIN approval_definition d ON d.tenant_id=p.tenant_id AND d.id=p.definition_id AND d.status='PUBLISHED'
         JOIN approval_application a ON a.tenant_id=d.tenant_id AND a.process_key=d.process_key
-            AND a.definition_version=d.version AND a.status='IN_APPROVAL'
+            AND (p.scope='PROCESS' OR a.definition_version=d.version) AND a.status='IN_APPROVAL'
         JOIN approval_submission_round r ON r.tenant_id=a.tenant_id AND r.application_id=a.id
             AND r.round_no=a.round_no AND r.status='IN_APPROVAL'
         JOIN ACT_RU_TASK t ON t.PROC_INST_ID_=r.process_instance_id AND t.TENANT_ID_=r.tenant_id
@@ -66,7 +66,7 @@
         JOIN organization_person substitute ON substitute.tenant_id=p.tenant_id AND substitute.id=p.substitute_id
         JOIN approval_definition d ON d.tenant_id=p.tenant_id AND d.id=p.definition_id AND d.status='PUBLISHED'
         JOIN approval_application a ON a.tenant_id=d.tenant_id AND a.process_key=d.process_key
-            AND a.definition_version=d.version AND a.status='IN_APPROVAL'
+            AND (p.scope='PROCESS' OR a.definition_version=d.version) AND a.status='IN_APPROVAL'
         JOIN approval_submission_round r ON r.tenant_id=a.tenant_id AND r.application_id=a.id
             AND r.round_no=a.round_no AND r.status='IN_APPROVAL'
         JOIN ACT_RU_TASK t ON t.PROC_INST_ID_=r.process_instance_id AND t.TENANT_ID_=r.tenant_id

@@ -17,7 +17,12 @@ public interface DefinitionCatalogPort {
      * @author owlzhangfq@gmail.com
      */
     record Query(String text, String status, String processKey, Long version, Boolean startEnabled, int limit,
-                 Instant beforeTime, UUID beforeId) { }
+                 Instant beforeTime, UUID beforeId, List<String> excludedKeys) {
+        /** 在分页前排除当前账号不能发起的流程，避免出现空页。 */
+        public Query excluding(List<String> keys) {
+            return new Query(text, status, processKey, version, startEnabled, limit, beforeTime, beforeId, List.copyOf(keys));
+        }
+    }
 
     /**
      * 定义版本摘要；草稿版本为 0，完整定义需通过原详情接口重新授权读取。

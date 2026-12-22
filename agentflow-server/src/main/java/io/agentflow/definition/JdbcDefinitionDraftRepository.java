@@ -105,6 +105,11 @@ public class JdbcDefinitionDraftRepository implements DefinitionDraftRepository 
     }
 
     @Override
+    public List<DefinitionDraft> findPublishedVersions(String tenantId, String key) {
+        return SqlRows.map(sqlMapper.findPublishedVersions(tenantId, key), this::map);
+    }
+
+    @Override
     public Optional<DefinitionDraft> findPublished(String tenantId, String key, long version) {
         return SqlRows.map(sqlMapper.findPublished(tenantId, key, version), this::map).stream()
                 .findFirst();

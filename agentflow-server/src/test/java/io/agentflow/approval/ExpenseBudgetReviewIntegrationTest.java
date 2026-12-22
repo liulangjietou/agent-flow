@@ -309,7 +309,7 @@ class ExpenseBudgetReviewIntegrationTest {
         String taskId = task(report).getId();
         var input = Map.of("action", "APPROVE", "expectedVersion", application(report).version(), "comment", "合成预算代理");
         assertThat(raw("/api/v1/tasks/"+taskId+"/actions", "admin", input).getStatus()).isIn(403, 404);
-        var proxy = proxies.create(ADMIN, definition.id(), manager, person("bob", true), Instant.now().minusSeconds(1), Instant.now().plusSeconds(600), "合成临时代理");
+        var proxy = proxies.create(ADMIN, definition.id(), io.agentflow.organization.ApprovalProxy.Scope.VERSION, manager, person("bob", true), Instant.now().minusSeconds(1), Instant.now().plusSeconds(600), "合成临时代理");
         var approved = send("/api/v1/tasks/"+taskId+"/actions", "bob",
                 Map.of("action", "APPROVE", "expectedVersion", application(report).version(), "comment", "合成预算代理", "proxyId", proxy.id()), 200);
         var review = reviews.find("demo", report.id(), 1).orElseThrow();
@@ -375,7 +375,7 @@ class ExpenseBudgetReviewIntegrationTest {
         assertThat(workflow.path("task").path("canApprove").isBoolean()).isTrue();
         assertThat(workflow.path("task").path("canApprove").asBoolean()).isFalse();
         assertThat(workflow.path("task").path("approvalUnavailable").asText()).isEqualTo("EXPENSE_BUDGET_RESULT_PENDING");
-        proxies.create(ADMIN, definition.id(), manager, person("bob", true), Instant.now().minusSeconds(1), Instant.now().plusSeconds(600), "合成待预算代理");
+        proxies.create(ADMIN, definition.id(), io.agentflow.organization.ApprovalProxy.Scope.VERSION, manager, person("bob", true), Instant.now().minusSeconds(1), Instant.now().plusSeconds(600), "合成待预算代理");
         assertThat(request("/api/v1/tasks/"+id, "bob", 200).path("allowedActions").toString()).doesNotContain("APPROVE").contains("RETURN");
         GATEWAY.budgetStatus(BudgetObservation.Status.REJECTED); budgets(report);
         assertThat(request("/api/v1/tasks/"+id, "manager", 200).path("allowedActions").toString()).contains("APPROVE");

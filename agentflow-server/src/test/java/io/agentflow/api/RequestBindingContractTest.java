@@ -39,7 +39,7 @@ class RequestBindingContractTest {
     private final IdempotencyExecutor idempotency = mock(IdempotencyExecutor.class);
     private final DefinitionInitiatorRequirements requirements = mock(DefinitionInitiatorRequirements.class);
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(
-                    new DefinitionController(service, currentActor, idempotency, requirements))
+                    new DefinitionController(service, currentActor, idempotency, requirements, mock(io.agentflow.definition.DefinitionStartScopeService.class)))
             .setControllerAdvice(new GlobalExceptionHandler()).build();
 
     @ParameterizedTest

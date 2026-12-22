@@ -4,12 +4,14 @@ package io.agentflow.attachment;
 import io.agentflow.common.ErrorCode;
 import io.agentflow.attachment.mapper.AttachmentRepositoryMapper;
 import io.agentflow.common.DomainException;
+import io.agentflow.mybatis.SqlRow;
 import io.agentflow.mybatis.SqlRows;
 
 import org.springframework.stereotype.Repository;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -61,27 +63,35 @@ public class JdbcAttachmentRepository {
 
     /** 先由调用方验证申请访问权限，再读取该申请内的附件。 */
     public Attachment get(String tenant, UUID application, UUID id) {
-        return SqlRows.map(
-                        sqlMapper.get(tenant, application.toString(), id.toString()),
-                        row ->
-                                new Attachment(
-                                        UUID.fromString(row.getString("id")),
-                                        row.getString("tenant_id"),
-                                        UUID.fromString(row.getString("application_id")),
-                                        row.getString("field_path"),
-                                        row.getString("filename"),
-                                        row.getLong("byte_size"),
-                                        row.getString("sha256"),
-                                        row.getString("created_by"),
-                                        row.getObject("created_at", OffsetDateTime.class)
-                                                .toInstant(),
-                                        Attachment.Status.valueOf(row.getString("status")),
-                                        row.getString("content_id") == null
-                                                ? null
-                                                : UUID.fromString(row.getString("content_id"))))
+        return SqlRows.map(sqlMapper.get(tenant, application.toString(), id.toString()), JdbcAttachmentRepository::map)
                 .stream()
                 .findFirst()
                 .orElseThrow(() -> new DomainException(ErrorCode.NOT_FOUND, "Attachment not found"));
+    }
+
+    /** 返回申请登记的全部附件，包含尚未上传完成的登记。 */
+    public List<Attachment> findAll(String tenant, UUID application) {
+        return SqlRows.map(sqlMapper.findAll(tenant, application.toString()), JdbcAttachmentRepository::map);
+    }
+
+    /** 只用于删除从未提交的草稿；已被轮次冻结的附件由外键阻止删除。 */
+    public void deleteAll(String tenant, UUID application) {
+        sqlMapper.deleteAll(tenant, application.toString());
+    }
+
+    private static Attachment map(SqlRow row) {
+        return new Attachment(
+                UUID.fromString(row.getString("id")),
+                row.getString("tenant_id"),
+                UUID.fromString(row.getString("application_id")),
+                row.getString("field_path"),
+                row.getString("filename"),
+                row.getLong("byte_size"),
+                row.getString("sha256"),
+                row.getString("created_by"),
+                row.getObject("created_at", OffsetDateTime.class).toInstant(),
+                Attachment.Status.valueOf(row.getString("status")),
+                row.getString("content_id") == null ? null : UUID.fromString(row.getString("content_id")));
     }
 
     /** 完成后不可降级；并发失败不能覆盖另一次成功上传。 */

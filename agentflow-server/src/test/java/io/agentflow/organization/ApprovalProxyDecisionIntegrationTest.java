@@ -287,7 +287,7 @@ class ApprovalProxyDecisionIntegrationTest {
     void expirationWhileWaitingForTheProxyLockRejectsTheDecision() throws Exception {
         Task task = task(submit(definition));
         Instant end = Instant.now().plusSeconds(3);
-        var proxy = proxies.create(admin, definition.id(), principal.id(), substitute.id(), Instant.now().minusSeconds(60), end, "短期代理");
+        var proxy = proxies.create(admin, definition.id(), ApprovalProxy.Scope.VERSION, principal.id(), substitute.id(), Instant.now().minusSeconds(60), end, "短期代理");
         // 延迟同一授权入口的行锁返回，稳定覆盖初次判断有效而等待后已到期的情况。
         doAnswer(invocation -> {
             var locked = invocation.callRealMethod();
@@ -415,7 +415,7 @@ class ApprovalProxyDecisionIntegrationTest {
     }
 
     private ApprovalProxy grant(DefinitionDraft scope, OrganizationPerson from, OrganizationPerson to) {
-        return proxies.create(admin, scope.id(), from.id(), to.id(), Instant.now().minusSeconds(60), Instant.now().plusSeconds(3600), "临时代理");
+        return proxies.create(admin, scope.id(), ApprovalProxy.Scope.VERSION, from.id(), to.id(), Instant.now().minusSeconds(60), Instant.now().plusSeconds(3600), "临时代理");
     }
 
     private String identity(String subject, Set<String> roles) {

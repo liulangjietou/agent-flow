@@ -78,6 +78,7 @@ let returnFocus: HTMLElement | null = null
 const statusLabels: Record<string, string> = { DRAFT: '草稿', IN_APPROVAL: '审批中', RETURNED: '已退回', WITHDRAWN: '已撤回', REJECTED: '已驳回', APPROVED: '已批准', CANCELLED: '已作废', REVOKED: '已撤销' }
 const canEdit = computed(() => !application.value?.businessReference && application.value?.createdBy === props.userId && ['DRAFT', 'RETURNED', 'WITHDRAWN'].includes(application.value.status))
 const canWithdraw = computed(() => !application.value?.businessReference && application.value?.createdBy === props.userId && application.value.status === 'IN_APPROVAL' && !runtimeBlocked.value && !runtimeBusy.value)
+const canUrge = computed(() => application.value?.createdBy === props.userId && application.value.status === 'IN_APPROVAL' && !runtimeBlocked.value && !runtimeBusy.value)
 const conclusionLabel = computed(() => application.value?.status === 'WITHDRAWN' ? '撤回说明' : '退回原因')
 const dirty = computed(() => application.value !== null && fieldsSnapshot() !== initialFields.value)
 const relatedNavigationLocked = computed(() => loading.value || saving.value || uploading.value || expenseBusy.value || signatureBusy.value || signatureDirty.value || draftAssistBusy.value || draftAssistDirty.value || runtimeBusy.value || writesBlocked.value || dirty.value || withdrawalOpen.value || cancellationOpen.value)
@@ -241,6 +242,8 @@ async function cancelApplication() {
     await nextTick(); (cancellationOpen.value ? cancellationInput.value : dialog.value)?.focus()
   }
 }
+/** 草稿已不存在，先刷新列表再关闭详情。 */
+function draftDeleted() { emit('changed'); emit('close') }
 function trapFocus(event: KeyboardEvent) {
   if (event.key === 'Escape') { event.preventDefault(); close(); return }
   if (event.key !== 'Tab' || !dialog.value) return
@@ -320,7 +323,9 @@ onUnmounted(() => { initiatorRequirements.clear(); returnFocus?.focus() })
             <div class="form-actions"><button type="button" class="secondary" :disabled="uploading || saving || writesBlocked" @click="dismissCancellation">暂不作废</button><button class="return" :disabled="uploading || saving || writesBlocked || dirty">{{ saving ? '正在作废…' : '确认作废申请' }}</button></div>
           </form>
         </section>
+        <DraftDeletionPanel v-if="canEdit && application.status === 'DRAFT'" :application-id="application.id" :business-no="application.businessNo" :version="application.version" :disabled="uploading || saving || draftAssistBusy || draftAssistDirty || loading || writesBlocked || cancellationOpen" @busy="saving = $event" @deleted="draftDeleted" />
         <p v-if="application.status === 'CANCELLED'" class="return-context">此申请已作废，不能再修改或提交。作废人、说明和时间可在操作审计中查看。</p>
+        <UrgePanel v-if="canUrge" :application-id="application.id" :version="application.version" :disabled="uploading || saving || writesBlocked || withdrawalOpen" @busy="saving = $event" />
         <section v-if="canWithdraw" class="withdrawal-panel" aria-label="撤回审批">
           <template v-if="!withdrawalOpen"><p>需要修改这份申请？先撤回当前审批，再补正并重新提交。</p><button ref="withdrawalTrigger" type="button" class="return" :disabled="uploading || saving || draftAssistBusy || draftAssistDirty || writesBlocked" @click="openWithdrawal">撤回审批</button></template>
           <form v-else @submit.prevent="withdraw">

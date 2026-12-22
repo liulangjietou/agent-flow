@@ -24,12 +24,17 @@ public class ApplicationController {
     private final ApprovalApplicationFacade facade;
     private final IdempotencyExecutor idempotency;
     private final ApplicationFieldViews fields;
+    private final ApplicationDraftService drafts;
+    private final ApplicationUrgeService urges;
 
     /** 创建控制器。 */
-    public ApplicationController(ApprovalApplicationFacade facade, IdempotencyExecutor idempotency, ApplicationFieldViews fields) {
+    public ApplicationController(ApprovalApplicationFacade facade, IdempotencyExecutor idempotency, ApplicationFieldViews fields,
+                                 ApplicationDraftService drafts, ApplicationUrgeService urges) {
         this.facade = facade;
         this.idempotency = idempotency;
         this.fields = fields;
+        this.drafts = drafts;
+        this.urges = urges;
     }
 
     /** 创建申请草稿。 */
@@ -95,6 +100,30 @@ public class ApplicationController {
         return idempotency.execute(httpRequest, HttpStatus.OK,
                 () -> ApplicationResponse.from(facade.cancel(id, request.expectedVersion(), request.comment())));
     }
+
+    /** 删除从未提交的草稿；提交过的申请只能作废。 */
+    @PostMapping("/{id}/delete")
+    public ResponseEntity<String> delete(@PathVariable UUID id, @Valid @RequestBody DeleteDraftRequest request, HttpServletRequest httpRequest) {
+        return idempotency.execute(httpRequest, HttpStatus.OK, () -> drafts.delete(id, request.expectedVersion()));
+    }
+
+    /** 申请人提醒当前处理人，不改变申请版本和任务。 */
+    @PostMapping("/{id}/urge")
+    public ResponseEntity<String> urge(@PathVariable UUID id, @Valid @RequestBody UrgeRequest request, HttpServletRequest httpRequest) {
+        return idempotency.execute(httpRequest, HttpStatus.OK, () -> urges.urge(id, request.comment()));
+    }
+
+    /**
+     * 删除前核对页面看到的草稿版本，避免删掉刚保存的新内容。
+     * @author owlzhangfq@gmail.com
+     */
+    public record DeleteDraftRequest(@NotNull Long expectedVersion) { }
+
+    /**
+     * 催办留言选填，随提醒展示给处理人。
+     * @author owlzhangfq@gmail.com
+     */
+    public record UrgeRequest(@Size(max = 200) String comment) { }
 
     /**
      * 作废说明选填，版本必填；不能携带待保存的表单内容或其他租户。

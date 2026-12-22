@@ -4,7 +4,7 @@ import { api } from '../api'
 import { DefinitionCatalogQuery, type DefinitionCatalogItem } from '../definitionCatalog'
 
 const props = defineProps<{ scopeKey: string; label: string; selectedId?: string; selectedLabel?: string;
-  publishedOnly?: boolean; startEnabledOnly?: boolean; processKey?: string; locked?: boolean; refreshVersion?: number }>()
+  publishedOnly?: boolean; startEnabledOnly?: boolean; startable?: boolean; processKey?: string; locked?: boolean; refreshVersion?: number }>()
 const MAX_DEFINITION_VERSION = 2_147_483_647
 const emit = defineEmits<{ select: [item: DefinitionCatalogItem] }>()
 const open = ref(false), text = ref(''), key = ref(''), version = ref(''), status = ref('')
@@ -20,7 +20,7 @@ function search() {
   submitted.value = signature.value
   void query.load(props.scopeKey, { q: text.value.trim(), processKey: exactKey,
     status: props.publishedOnly || props.startEnabledOnly ? 'PUBLISHED' : status.value,
-    ...(props.startEnabledOnly ? { startEnabled: true } : {}), ...(number ? { version: Number(number) } : {}) })
+    ...(props.startEnabledOnly ? { startEnabled: true } : {}), ...(props.startable ? { startable: true } : {}), ...(number ? { version: Number(number) } : {}) })
 }
 function toggle() { open.value = !open.value; if (open.value) search(); else query.clear() }
 function choose(item: DefinitionCatalogItem) { if (!props.locked) { open.value = false; query.clear(); emit('select', item) } }
@@ -43,7 +43,7 @@ onUnmounted(() => query.clear())
         <label>发布版本<input v-model="version" inputmode="numeric" maxlength="10" :aria-label="label + '版本'" :disabled="!(processKey || key.trim()) || status === 'DRAFT'" placeholder="全部版本" /></label>
         <button type="button" class="primary" :disabled="query.loading" @click="search">查询{{ label }}</button>
       </div>
-      <p v-if="startEnabledOnly" class="picker-help">仅显示允许新发起的已发布版本。</p>
+      <p v-if="startEnabledOnly" class="picker-help">{{ startable ? '仅显示你可以发起的流程版本。' : '仅显示允许新发起的已发布版本。' }}</p>
       <p v-if="processKey" class="picker-help">仅显示流程 {{ processKey }} 的已发布版本。</p>
       <p v-if="validation || query.error" class="picker-error" role="alert">{{ validation || query.error }}<button v-if="query.error" type="button" class="quiet" @click="query.loaded ? query.more() : search()">重试读取</button></p>
       <p v-if="query.loaded && submitted !== signature" class="picker-help" role="status">筛选已修改，查询后生效；当前仍为上次结果。</p>

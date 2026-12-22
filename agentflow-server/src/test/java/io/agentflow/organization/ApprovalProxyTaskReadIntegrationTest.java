@@ -163,7 +163,7 @@ class ApprovalProxyTaskReadIntegrationTest {
         read("/tasks/" + first.getId(), substituteToken, 200);
         read("/tasks/" + second.getId(), substituteToken, 403);
         Instant start = Instant.now().plusSeconds(600).truncatedTo(ChronoUnit.MICROS);
-        var scheduled = proxies.create(admin, secondVersion.id(), principal.id(), substitute.id(), start, start.plusSeconds(600), "未来代理");
+        var scheduled = proxies.create(admin, secondVersion.id(), ApprovalProxy.Scope.VERSION, principal.id(), substitute.id(), start, start.plusSeconds(600), "未来代理");
         read("/tasks/" + second.getId(), substituteToken, 403);
         var actor = new Actor(admin.tenantId(), substitute.subject(), Set.of("APPROVER"));
         Task loaded = loaded(second.getId());
@@ -409,7 +409,7 @@ class ApprovalProxyTaskReadIntegrationTest {
     }
 
     private ApprovalProxy grant(DefinitionDraft scope, OrganizationPerson from, OrganizationPerson to) {
-        return proxies.create(admin, scope.id(), from.id(), to.id(), Instant.now().minusSeconds(60), Instant.now().plusSeconds(3600), "临时代理");
+        return proxies.create(admin, scope.id(), ApprovalProxy.Scope.VERSION, from.id(), to.id(), Instant.now().minusSeconds(60), Instant.now().plusSeconds(3600), "临时代理");
     }
 
     private String identity(String subject, Set<String> roles) {

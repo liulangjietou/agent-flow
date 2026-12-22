@@ -268,8 +268,8 @@ class ExpenseProjectApprovalIntegrationTest {
     @Test void oneProxyDecisionKeepsTheOtherOriginalResponsibilityAndRecordsItsPrincipal() throws Exception {
         var substitute = person("admin", true); var definition = definition(true); var report = draft(definition, true);
         submit(report); approve(report, "business", "manager");
-        var first = proxies.create(ADMIN, definition.id(), manager, substitute, Instant.now(), Instant.now().plusSeconds(3600), "合成项目代理");
-        var second = proxies.create(ADMIN, definition.id(), person("bob", true), substitute, Instant.now(), Instant.now().plusSeconds(3600), "合成另一项目代理");
+        var first = proxies.create(ADMIN, definition.id(), io.agentflow.organization.ApprovalProxy.Scope.VERSION, manager, substitute, Instant.now(), Instant.now().plusSeconds(3600), "合成项目代理");
+        var second = proxies.create(ADMIN, definition.id(), io.agentflow.organization.ApprovalProxy.Scope.VERSION, person("bob", true), substitute, Instant.now(), Instant.now().plusSeconds(3600), "合成另一项目代理");
         var managerTask = assigned(report, "manager");
         send(actionPath(managerTask), "admin", Map.of("action", "APPROVE", "proxyId", first.id(), "expectedVersion", application(report).version()), 200);
         assertThat(projectTasks(report)).extracting(Task::getAssignee).containsExactly("bob");

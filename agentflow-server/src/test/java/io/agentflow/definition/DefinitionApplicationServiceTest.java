@@ -101,6 +101,7 @@ class DefinitionApplicationServiceTest {
         public Optional<DefinitionDraft> lockPublished(String tenantId, String key, long version) {
             return findPublished(tenantId, key, version);
         }
+        public List<DefinitionDraft> findPublishedVersions(String tenantId, String key) { return List.of(); }
         public List<DefinitionDraft> findAll(String tenantId, String status) { return List.of(); }
     }
 
