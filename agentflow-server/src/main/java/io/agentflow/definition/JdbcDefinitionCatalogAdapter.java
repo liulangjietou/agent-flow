@@ -69,6 +69,7 @@ public class JdbcDefinitionCatalogAdapter implements DefinitionCatalogPort {
                         (!query.processKey().isEmpty()),
                         (query.version() != null),
                         (query.beforeTime() != null),
+                        query.excludedKeys(),
                         arguments.toArray()),
                 row ->
                         new Item(

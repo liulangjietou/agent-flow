@@ -1,5 +1,7 @@
 package io.agentflow.approval;
 
+import io.agentflow.approval.model.ApplicationStatus;
+import io.agentflow.definition.DefinitionStartScopeService;
 import io.agentflow.common.SystemRole;
 import io.agentflow.common.ErrorCode;
 import io.agentflow.approval.model.Application;
@@ -56,6 +58,7 @@ public class ApprovalApplicationFacade {
     private final SubprocessProgressService subprocesses;
     private final SubprocessStopService subprocessStops;
     private final BusinessFormBindings formBindings;
+    private final DefinitionStartScopeService startScopes;
 
     /** 创建应用服务。 */
     public ApprovalApplicationFacade(ApplicationRepository repository, ProcessRuntimePort processRuntime,
@@ -63,7 +66,8 @@ public class ApprovalApplicationFacade {
                                      SubmissionRoundRepository rounds, ApplicationAuditPort audit, DefinitionDraftRepository definitions,
                                      ApprovalNotificationService notifications, OrganizationInitiatorDirectory initiators, AttachmentReferenceService attachments,
                                      SubprocessExecutionLocks executionLocks, SubprocessProgressService subprocesses,
-                                     SubprocessStopService subprocessStops, BusinessFormBindings formBindings) {
+                                     SubprocessStopService subprocessStops, BusinessFormBindings formBindings,
+                                     DefinitionStartScopeService startScopes) {
         this.repository = repository;
         this.currentActor = currentActor;
         this.service = new ApprovalApplicationService(repository, processRuntime, rounds, audit);
@@ -78,6 +82,7 @@ public class ApprovalApplicationFacade {
         this.subprocesses = subprocesses;
         this.subprocessStops = subprocessStops;
         this.formBindings = formBindings;
+        this.startScopes = startScopes;
     }
 
     /** 创建申请草稿。 */
@@ -103,6 +108,7 @@ public class ApprovalApplicationFacade {
             throw new DomainException(ErrorCode.PROCESS_DEFINITION_NOT_FOUND, "Published process definition is not available");
         }
         if (definition != null) definition.requireStartEnabled();
+        startScopes.requireAllowed(actor, processKey);
         FormSchema formSchema = definition == null ? null : definition.formSchema();
         if (reference == null && formBindings.anyStructured(formSchema)) throw businessEndpointRequired();
         if (reference != null) formBindings.requireSchema(reference.type(), formSchema);
@@ -135,6 +141,8 @@ public class ApprovalApplicationFacade {
         Actor actor = currentActor.actor();
         var initial = executionLocks.lock(requireApplicant(actor, id));
         requireWriteBinding(initial, reference);
+        // 退回或撤回后的重提属于已经开始的申请，不因范围后来收紧而中断。
+        if (initial.status() == ApplicationStatus.DRAFT) startScopes.requireAllowed(actor, initial.processKey());
         var context = initiators.snapshot(actor, initiatorAppointmentId);
         var before = subprocesses.before(initial);
         Application application = service.submit(actor.tenantId(), id, expectedVersion, actor.userId(), context);

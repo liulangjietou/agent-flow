@@ -17,11 +17,12 @@ import java.util.Map;
 public class DefinitionCatalogController {
     private final CurrentActor actors;
     private final DefinitionCatalogPort catalog;
+    private final DefinitionStartScopeService startScopes;
     private final JsonUtil json;
 
     /** 注入当前主体、只读目录和统一 JSON 工具。 */
-    public DefinitionCatalogController(CurrentActor actors, DefinitionCatalogPort catalog, JsonUtil json) {
-        this.actors = actors; this.catalog = catalog; this.json = json;
+    public DefinitionCatalogController(CurrentActor actors, DefinitionCatalogPort catalog, JsonUtil json, DefinitionStartScopeService startScopes) {
+        this.actors = actors; this.catalog = catalog; this.json = json; this.startScopes = startScopes;
     }
 
     /** 查询当前身份可见的定义摘要，每页重新检查角色及租户。 */
@@ -29,7 +30,8 @@ public class DefinitionCatalogController {
     public ResponseEntity<Page> search(@RequestParam Map<String, String> raw) {
         var actor = actors.actor();
         var parameters = DefinitionCatalogParameters.parse(actor, raw, json);
-        var rows = catalog.search(actor.tenantId(), parameters.query());
+        var query = parameters.startable() ? parameters.query().excluding(startScopes.excludedKeys(actor)) : parameters.query();
+        var rows = catalog.search(actor.tenantId(), query);
         int count = Math.min(rows.size(), parameters.query().limit());
         var last = count == 0 ? null : rows.get(count - 1);
         String cursor = rows.size() > count ? parameters.cursor(last.createdAt(), last.id()) : null;

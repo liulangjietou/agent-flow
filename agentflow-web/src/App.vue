@@ -100,6 +100,7 @@ import { assigneeLabel } from './definitionAssignees'
 import { approvalPolicyLabel, isCountersignMode } from './approvalPolicy'
 import { simulationIssue } from './definitionSimulation'
 import DefinitionPublication from './components/DefinitionPublication.vue'
+import DefinitionStartScope from './components/DefinitionStartScope.vue'
 import DefinitionAvailability from './components/DefinitionAvailability.vue'
 import type { DefinitionAvailabilityInput } from './api'
 import PublicationDialog from './components/PublicationDialog.vue'
@@ -1796,6 +1797,7 @@ onUnmounted(() => { sessionKeeper.stop(); restoredDefinition.clear(); applicatio
           <DefinitionPublication v-if="readonlyDefinition && definitionId && canManageDefinitions" :definition-id="definitionId" :scope-key="actorScope" />
           <DefinitionNotificationTexts v-model="definitionNotificationTexts" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" />
           <DefinitionAvailability v-if="definitionStatus === 'PUBLISHED' && definitionId && canManageDefinitions" :definition-id="definitionId" :revision="definitionRevision" :start-enabled="definitionStartEnabled" :scope-key="actorScope" :locked="busy || writesBlocked || confirmationOpen" :error="availabilityError" :refresh-version="templateRefresh" @change="changeDefinitionAvailability" @refresh="refreshDefinitionAvailability" />
+          <DefinitionStartScope v-if="definitionStatus === 'PUBLISHED' && definitionId && canManageDefinitions" :definition-id="definitionId" :scope-key="actorScope" :locked="busy || writesBlocked || confirmationOpen" />
           <FormSchemaEditor v-model="definitionFormSchema" :scope-key="canManageDefinitions ? actorScope + ':' + definitionId + ':' + definitionKey : ''" :approval-nodes="nodes.filter(node => ['USER_TASK', 'COPY', 'SUB_PROCESS', 'SERVICE_TASK'].includes(node.type))" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" />
           <section class="designer-validation" aria-label="流程校验" :aria-busy="validation.loading">
             <div class="validation-strip" :class="{ invalid: validationErrors.length || validation.error }"><span>●</span><span role="status">{{ validationMessage }}</span><button v-if="validationOpened" type="button" class="secondary" @click="clearValidation(true)">收起校验</button></div>
@@ -1813,7 +1815,7 @@ onUnmounted(() => { sessionKeeper.stop(); restoredDefinition.clear(); applicatio
         <section ref="applicationDialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="application-form-title" tabindex="-1" @keydown="handleApplicationKeydown">
           <div class="modal-heading"><div><p class="eyebrow">NEW APPLICATION</p><h2 id="application-form-title">发起表单审批</h2></div><button aria-label="关闭申请表单" :disabled="busy || writesBlocked" @click="closeApplicationForm">×</button></div>
           <div v-if="sessionExpired" class="session-notice application-session-notice" role="alert"><div><strong>需要恢复企业会话</strong><p>请在新窗口登录原账号，再恢复当前会话；已填写内容和未确认操作会保留。</p><p v-if="notice">{{ notice }}</p></div><button type="button" class="secondary" :disabled="busy || pendingWrites.some(operation => operation.sending)" @click="reopenEnterpriseLogin">重新登录</button><button type="button" class="secondary" :disabled="busy || pendingWrites.some(operation => operation.sending)" @click="restoreEnterpriseSession">恢复当前会话</button></div>
-          <DefinitionPicker v-if="!createdApplication" :scope-key="actorScope" label="申请流程" published-only start-enabled-only :selected-id="applicationDefinitionId" :selected-label="applicationSelection.definition ? applicationSelection.definition.name + ' · v' + applicationSelection.definition.version : ''" :locked="busy || writesBlocked" @select="selectApplicationDefinition($event.id)" />
+          <DefinitionPicker v-if="!createdApplication" :scope-key="actorScope" label="申请流程" published-only start-enabled-only startable :selected-id="applicationDefinitionId" :selected-label="applicationSelection.definition ? applicationSelection.definition.name + ' · v' + applicationSelection.definition.version : ''" :locked="busy || writesBlocked" @select="selectApplicationDefinition($event.id)" />
           <p v-if="applicationSelection.loading" role="status" class="unavailable">正在读取所选流程的表单配置…</p>
           <p v-else-if="applicationSelection.error" role="alert" class="inline-error">{{ applicationSelection.error }}<button type="button" class="quiet" @click="selectApplicationDefinition(requestedApplicationDefinition)">重试读取表单</button></p>
           <p v-else-if="!applicationSelection.definition && !createdApplication" class="unavailable">尚未取得可发起的发布版本，请选择流程；没有已发布流程时需先由流程管理员发布。</p>

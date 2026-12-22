@@ -21,8 +21,8 @@ import java.util.UUID;
  * 目录入口统一校验查询参数，并绑定租户、账号、权限及已提交筛选。
  * @author owlzhangfq@gmail.com
  */
-public record DefinitionCatalogParameters(DefinitionCatalogPort.Query query, String context) {
-    private static final Set<String> KEYS = Set.of("q", "status", "processKey", "version", "startEnabled", "limit", "cursor");
+public record DefinitionCatalogParameters(DefinitionCatalogPort.Query query, boolean startable, String context) {
+    private static final Set<String> KEYS = Set.of("q", "status", "processKey", "version", "startEnabled", "startable", "limit", "cursor");
     private static final Set<String> STATUSES = Set.of("", "DRAFT", "PUBLISHED");
     private static final int DEFAULT_LIMIT = 30;
     private static final int MAX_LIMIT = 100;
@@ -43,12 +43,16 @@ public record DefinitionCatalogParameters(DefinitionCatalogPort.Query query, Str
             if (!Set.of("", "true", "false").contains(availability)) throw invalid();
             Boolean startEnabled = availability.isEmpty() ? null : Boolean.valueOf(availability);
             if (startEnabled != null && !"PUBLISHED".equals(status)) throw invalid();
+            String scoped = raw.getOrDefault("startable", "");
+            if (!Set.of("", "true").contains(scoped)) throw invalid();
+            // 普通账号的目录只用于发起；管理员维护流程时仍需看到全部，只有明确要求时才按本人范围过滤。
+            boolean startable = !manager || !scoped.isEmpty();
             Long version = raw.containsKey("version") ? Long.valueOf(raw.get("version")) : null;
             int limit = raw.containsKey("limit") ? Integer.parseInt(raw.get("limit")) : DEFAULT_LIMIT;
             if (limit < 1 || limit > MAX_LIMIT || version != null && (version < 1 || version > Integer.MAX_VALUE
                     || key.isEmpty() || "DRAFT".equals(status))) throw invalid();
-            String context = digest(json.write(List.of("definition-catalog-v2", actor.tenantId(), actor.userId(),
-                    actor.roles().stream().sorted().toList(), text, status, key, version == null ? "" : version.toString(), availability)));
+            String context = digest(json.write(List.of("definition-catalog-v3", actor.tenantId(), actor.userId(),
+                    actor.roles().stream().sorted().toList(), text, status, key, version == null ? "" : version.toString(), availability, scoped)));
             Instant beforeTime = null; UUID beforeId = null;
             if (raw.containsKey("cursor")) {
                 String cursor = raw.get("cursor");
@@ -60,7 +64,7 @@ public record DefinitionCatalogParameters(DefinitionCatalogPort.Query query, Str
                 if (beforeTime.isBefore(EARLIEST) || beforeTime.isAfter(LATEST)) throw invalid();
             }
             return new DefinitionCatalogParameters(new DefinitionCatalogPort.Query(text, status, key, version, startEnabled,
-                    limit, beforeTime, beforeId), context);
+                    limit, beforeTime, beforeId, List.of()), startable, context);
         } catch (IllegalArgumentException | DateTimeException exception) { throw invalid(); }
     }
 

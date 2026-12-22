@@ -372,6 +372,11 @@ function historyQuery(query: object) {
   return params.size ? '?' + params.toString() : ''
 }
 
+/** 流程发起范围；空规则表示全员可发起。@author owlzhangfq@gmail.com */
+export interface StartScopeChange { tenantId: string; processKey: string; revision: number; rules: string[]; changedBy: string; authorizedRole: string; changedAt: string; reason: string }
+/** 当前范围、可选对象与最近调整。@author owlzhangfq@gmail.com */
+export interface StartScope { processKey: string; revision: number; rules: string[]; options: AssigneeOption[]; history: StartScopeChange[] }
+
 /** 催办结果只含人数，不公开处理人名单。@author owlzhangfq@gmail.com */
 export interface UrgeReceipt { applicationId: string; roundNo: number; recipients: number; nextAllowedAt: string }
 /** 草稿删除确认。@author owlzhangfq@gmail.com */
@@ -462,6 +467,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       NOTIFICATION_CONSENT_REVOKED: '当前收件资格或原通知偏好已失效，不能重试旧提醒。',
       NOTIFICATION_BINDING_UNAVAILABLE: '原收件绑定不可用或已经变更，不能把旧提醒改投新地址。',
       NOTIFICATION_DUPLICATE_ACK_REQUIRED: '接收方可能已经收到，请明确确认可能重复后再重试。',
+      START_SCOPE_DENIED: '你不在这个流程的可发起范围内，请联系流程管理员。', INVALID_START_SCOPE: '发起范围无效，请核对所选人员和调整说明。',
       URGE_TOO_FREQUENT: '刚刚已经提醒过处理人，请稍后再催办。', URGE_NO_RECIPIENTS: '当前没有可以提醒的其他处理人。',
       INSTANCE_PAUSED: '本轮审批已暂停，请管理员恢复后再操作。',
       COUNTERSIGN_ASSIGNMENT_FIXED: '会签任务不能转交、释放或重新领取；可委派协助后回交，或使用独立加减签入口。',
@@ -990,6 +996,8 @@ export const api = {
   workspaceHandled: (query: WorkspaceQuery, signal: AbortSignal) => request<WorkspacePage<WorkspaceHandled>>('/workspace/handled' + historyQuery(query), { signal }),
   definitionPublication: (id: string, signal: AbortSignal) => request<PublicationResponse>(`/process-definitions/${encodeURIComponent(id)}/publication`, { signal }),
   definitionAvailabilityHistory: (id: string, beforeRevision: number | undefined, signal: AbortSignal) => request<DefinitionAvailabilityHistory>(`/process-definitions/${encodeURIComponent(id)}/availability-history?limit=30${beforeRevision === undefined ? '' : '&beforeRevision=' + beforeRevision}`, { signal }),
+  definitionStartScope: (id: string, signal?: AbortSignal) => request<StartScope>(`/process-definitions/${encodeURIComponent(id)}/start-scope`, { signal }),
+  changeDefinitionStartScope: (id: string, body: { expectedRevision: number; rules: string[]; reason: string }) => write<StartScope>(`/process-definitions/${encodeURIComponent(id)}/start-scope`, 'POST', '调整流程发起范围', body),
   changeDefinitionAvailability: (id: string, body: DefinitionAvailabilityInput) => write<Definition>(`/process-definitions/${encodeURIComponent(id)}/availability`, 'POST', body.startEnabled ? '恢复流程版本' : '停用流程版本', body),
   compareDefinition: (baselineId: string, body: ComparisonInput, signal: AbortSignal) => request<ComparisonResult>('/process-definitions/' + encodeURIComponent(baselineId) + '/compare', { method: 'POST', body: JSON.stringify(body), signal }),
   simulateDesign: (body: SimulationInput, signal: AbortSignal) => request<SimulationResult>('/process-definitions/simulate', { method: 'POST', body: JSON.stringify(body), signal }),

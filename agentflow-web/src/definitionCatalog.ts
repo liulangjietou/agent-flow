@@ -4,7 +4,7 @@ export interface DefinitionCatalogItem {
   createdAt: string; updatedAt: string
 }
 /** 目录已提交筛选。@author owlzhangfq@gmail.com */
-export interface DefinitionCatalogFilters { q?: string; status?: string; processKey?: string; version?: number; startEnabled?: boolean; limit?: number; cursor?: string }
+export interface DefinitionCatalogFilters { q?: string; status?: string; processKey?: string; version?: number; startEnabled?: boolean; startable?: boolean; limit?: number; cursor?: string }
 /** 不包含全库总数的有界分页。@author owlzhangfq@gmail.com */
 export interface DefinitionCatalogPage { items: DefinitionCatalogItem[]; nextCursor?: string | null }
 

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.agentflow.definition.mapper.DefinitionStartScopeRepositoryMapper">
+    <insert id="append">
+        INSERT INTO definition_start_scope
+        (tenant_id,process_key,revision,rules_json,changed_by,authorized_role,changed_at,reason)
+        VALUES (#{tenantId},#{processKey},#{revision},#{rulesJson},#{changedBy},#{authorizedRole},#{changedAt},#{reason})
+    </insert>
+
+    <select id="history" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT * FROM definition_start_scope WHERE tenant_id=#{tenantId} AND process_key=#{processKey}
+        ORDER BY revision DESC LIMIT #{limit}
+    </select>
+
+    <select id="currentAll" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT s.* FROM definition_start_scope s
+        WHERE s.tenant_id=#{tenantId} AND s.revision=(SELECT MAX(c.revision) FROM definition_start_scope c
+            WHERE c.tenant_id=s.tenant_id AND c.process_key=s.process_key)
+        ORDER BY s.process_key
+    </select>
+</mapper>
