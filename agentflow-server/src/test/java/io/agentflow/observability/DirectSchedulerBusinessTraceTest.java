@@ -70,7 +70,8 @@ class DirectSchedulerBusinessTraceTest {
                 "CREATE TABLE organization_approval_proxy(tenant_id VARCHAR(64),id"
                         + " VARCHAR(36),principal_id VARCHAR(36),substitute_id"
                         + " VARCHAR(36),definition_id VARCHAR(36),trace_id VARCHAR(36),created_at"
-                        + " TIMESTAMP,starts_at TIMESTAMP,ends_at TIMESTAMP,revoked_at TIMESTAMP)");
+                        + " TIMESTAMP,starts_at TIMESTAMP,ends_at TIMESTAMP,revoked_at TIMESTAMP,scope"
+                        + " VARCHAR(16) DEFAULT 'VERSION' NOT NULL)");
         jdbc.execute(
                 "CREATE TABLE organization_person(tenant_id VARCHAR(64),id VARCHAR(36),subject"
                         + " VARCHAR(64),active BOOLEAN,approval_eligible BOOLEAN)");
