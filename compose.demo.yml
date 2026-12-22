@@ -2,7 +2,7 @@ name: agentflow-demo
 
 services:
   database:
-    image: postgres:17@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
+    image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
     environment:
       POSTGRES_DB: agentflow
       POSTGRES_USER: agentflow
