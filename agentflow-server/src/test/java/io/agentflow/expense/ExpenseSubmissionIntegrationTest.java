@@ -379,7 +379,7 @@ class ExpenseSubmissionIntegrationTest {
         var report = fixture(false).report(); submit(report); budgetWorker.poll();
         var application = app(report);
         var scope = definitionRecords.findPublished("demo", application.processKey(), application.definitionVersion()).orElseThrow();
-        var proxy = approvalProxies.create(admin, scope.id(), manager, person("bob", true), Instant.now(),
+        var proxy = approvalProxies.create(admin, scope.id(), io.agentflow.organization.ApprovalProxy.Scope.VERSION, manager, person("bob", true), Instant.now(),
                 Instant.now().plusSeconds(3600), "业务节点代理实际人员验证");
         var source = task(report);
         ok(send("/api/v1/tasks/" + source.getId() + "/actions", "bob",
@@ -1144,7 +1144,7 @@ class ExpenseSubmissionIntegrationTest {
     private io.agentflow.organization.ApprovalProxy proxy(ExpenseReport report, String substitute, Instant endsAt) {
         var application = app(report);
         var scope = definitionRecords.findPublished("demo", application.processKey(), application.definitionVersion()).orElseThrow();
-        return approvalProxies.create(admin, scope.id(), finance, person(substitute, true), Instant.now(),
+        return approvalProxies.create(admin, scope.id(), io.agentflow.organization.ApprovalProxy.Scope.VERSION, finance, person(substitute, true), Instant.now(),
                 endsAt, "真实费用流程代理验证");
     }
 
