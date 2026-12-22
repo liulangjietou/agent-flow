@@ -97,9 +97,9 @@ public class DefinitionController {
     @PostMapping("/field-preview")
     public ResponseEntity<FormFieldProjection> fieldPreview(@Valid @RequestBody FieldPreviewRequest request) {
         requireProcessAdmin();
-        request.formSchema().validateDraft(request.values());
+        var values = request.formSchema().validateDraft(request.values());
         return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
-                .body(FormFieldProjection.forNodes(request.formSchema(), request.values(), request.nodeIds()));
+                .body(FormFieldProjection.forNodes(request.formSchema(), values, request.nodeIds()));
     }
 
     /**

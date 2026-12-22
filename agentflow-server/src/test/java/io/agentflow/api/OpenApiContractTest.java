@@ -696,6 +696,8 @@ class OpenApiContractTest {
                 java.util.Map.entry("TemplateCopy", io.agentflow.template.TemplateCopyRepository.CopyView.class),
                 java.util.Map.entry("TemplateScenario", io.agentflow.template.ProcessTemplate.Scenario.class),
                 java.util.Map.entry("FormField", io.agentflow.form.FormSchema.Field.class),
+                java.util.Map.entry("FieldCalculation", io.agentflow.form.FieldCalculation.class),
+                java.util.Map.entry("OrganizationChoice", io.agentflow.organization.OrganizationChoices.Choice.class),
                 java.util.Map.entry("FormOption", io.agentflow.form.FormSchema.Option.class),
                 java.util.Map.entry("GraphNode", io.agentflow.definition.DefinitionModels.Node.class),
                 java.util.Map.entry("GraphEdge", io.agentflow.definition.DefinitionModels.Edge.class));

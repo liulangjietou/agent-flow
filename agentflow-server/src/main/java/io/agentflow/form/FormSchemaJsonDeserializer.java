@@ -20,7 +20,8 @@ import java.util.Set;
 @JsonComponent
 public class FormSchemaJsonDeserializer extends JsonDeserializer<FormSchema> {
     private static final Set<String> SCHEMA_PROPERTIES = Set.of("schemaVersion", "fields");
-    private static final Set<String> FIELD_PROPERTIES = Set.of("key", "label", "type", "required", "helpText", "maxLength", "minimum", "maximum", "options", "columns", "maxRows", "sensitive", "nodeAccess");
+    private static final Set<String> FIELD_PROPERTIES = Set.of("key", "label", "type", "required", "helpText", "maxLength", "minimum", "maximum", "options", "columns", "maxRows", "sensitive", "nodeAccess", "visibleWhen", "calculation");
+    private static final Set<String> CALCULATION_PROPERTIES = Set.of("operation", "operands", "scale");
     private static final Set<String> OPTION_PROPERTIES = Set.of("value", "label");
     /** 仅解码基础字段与一层明细，具体结构和业务规则由领域值对象校验。 */
     @Override
@@ -77,7 +78,21 @@ public class FormSchemaJsonDeserializer extends JsonDeserializer<FormSchema> {
         }
         return new FormSchema.Field(text(field, "key", true), text(field, "label", true), type,
                 field.get("required").booleanValue(), text(field, "helpText", false), integer(field, "maxLength"),
-                text(field, "minimum", false), text(field, "maximum", false), options, columns, integer(field, "maxRows"), sensitive, access);
+                text(field, "minimum", false), text(field, "maximum", false), options, columns, integer(field, "maxRows"), sensitive, access,
+                text(field, "visibleWhen", false), calculation(field.get("calculation")));
+    }
+
+    private FieldCalculation calculation(JsonNode value) {
+        if (value == null || value.isNull()) return null;
+        requireKnownProperties(value, CALCULATION_PROPERTIES);
+        if (!value.path("operands").isArray()) throw invalid();
+        List<String> operands = new ArrayList<>();
+        for (JsonNode operand : value.get("operands")) {
+            if (!operand.isTextual()) throw invalid();
+            operands.add(operand.textValue());
+        }
+        try { return new FieldCalculation(FieldCalculation.Operation.valueOf(text(value, "operation", true)), operands, integer(value, "scale")); }
+        catch (IllegalArgumentException exception) { throw invalid(); }
     }
 
     private Integer integer(JsonNode node, String key) {

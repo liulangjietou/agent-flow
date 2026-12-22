@@ -30,10 +30,10 @@ function bracket(text: string) { return `（${text}）` }
 function describeRow(row: ConditionRow, fields: FormField[], version: number): string | null {
   if (!validConditionRow(row, fields, version)) return null
   const field = fields.find(field => field.key === row.field)!
-  const prefix = field.label + ' ' + (row.operator === 'IN' ? '属于' : conditionOperators.find(operator => operator.value === row.operator)!.label)
+  const prefix = field.label + ' ' + (row.operator === 'IN' ? field.type === 'MULTI_SELECT' ? '包含任一' : '属于' : conditionOperators.find(operator => operator.value === row.operator)!.label)
   if (['EXISTS', 'NOT_EXISTS'].includes(row.operator)) return prefix
   const valueLabel = (value: string) => field.type === 'BOOLEAN' ? value === 'true' ? '是' : '否'
-    : field.type === 'SELECT' ? JSON.stringify(field.options!.find(option => option.value === value)!.label)
+    : field.type === 'SELECT' || field.type === 'MULTI_SELECT' ? JSON.stringify(field.options!.find(option => option.value === value)!.label)
     : field.type === 'NUMBER' || field.type === 'DATE' ? value : JSON.stringify(value)
   return prefix + (row.operator === 'IN' ? `【${row.values!.map(valueLabel).join('、')}】` : ' ' + valueLabel(row.value))
 }

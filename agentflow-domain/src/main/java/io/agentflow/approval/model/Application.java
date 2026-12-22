@@ -56,7 +56,7 @@ public final class Application {
     public static Application draft(UUID id, String tenantId, String businessNo, String processKey,
                                     long definitionVersion, String createdBy, String title, Map<String, Object> payload,
                                     FormSchema formSchema, String runtimeDefinitionId, NotificationTexts notificationTexts) {
-        if (formSchema != null) formSchema.validateDraft(payload);
+        if (formSchema != null) payload = formSchema.validateDraft(payload);
         return new Application(id, tenantId, businessNo, processKey, definitionVersion, createdBy,
                 title, payload, ApplicationStatus.DRAFT, 1, 1, formSchema, runtimeDefinitionId, notificationTexts);
     }
@@ -66,7 +66,7 @@ public final class Application {
                                             long definitionVersion, String createdBy, String title, Map<String, Object> payload,
                                             FormSchema formSchema, String runtimeDefinitionId, NotificationTexts notificationTexts,
                                             BusinessReference businessReference) {
-        if (formSchema != null) formSchema.validateDraft(payload);
+        if (formSchema != null) payload = formSchema.validateDraft(payload);
         return new Application(id, tenantId, businessNo, processKey, definitionVersion, createdBy, title, payload,
                 ApplicationStatus.DRAFT, 1, 1, formSchema, runtimeDefinitionId, notificationTexts, Objects.requireNonNull(businessReference));
     }
@@ -153,7 +153,7 @@ public final class Application {
     public void submit(long expectedVersion) {
         checkVersion(expectedVersion);
         int submittingRound = nextSubmissionRound();
-        if (formSchema != null) formSchema.validateSubmission(payload);
+        if (formSchema != null) payload = copyPayload(formSchema.validateSubmission(payload));
         roundNo = submittingRound;
         status = ApplicationStatus.IN_APPROVAL;
         version++;
@@ -163,7 +163,7 @@ public final class Application {
     public void revise(long expectedVersion, String title, Map<String, Object> payload) {
         requireEditable(expectedVersion);
         String revisedTitle = require(title, "title");
-        if (formSchema != null) formSchema.validateDraft(payload);
+        if (formSchema != null) payload = formSchema.validateDraft(payload);
         Map<String, Object> revisedPayload = copyPayload(payload);
         this.title = revisedTitle;
         this.payload = revisedPayload;
@@ -176,7 +176,7 @@ public final class Application {
         if (businessReference == null || !businessReference.equals(reference)) {
             throw new DomainException(ErrorCode.USE_BUSINESS_ENDPOINT, "A matching structured business reference is required");
         }
-        if (formSchema != null) formSchema.validateSubmission(payload);
+        if (formSchema != null) payload = formSchema.validateSubmission(payload);
         this.payload = copyPayload(payload); version++;
     }
 

@@ -108,6 +108,8 @@ public final class DefinitionDiffService {
             modified(changes, Area.FIELD, key, label, "maxRows", oldField.maxRows(), newField.maxRows());
             modified(changes, Area.FIELD, key, label, "sensitive", oldField.sensitive(), newField.sensitive());
             modified(changes, Area.FIELD, key, label, "nodeAccess", oldField.nodeAccess(), newField.nodeAccess());
+            modified(changes, Area.FIELD, key, label, "visibleWhen", oldField.visibleWhen(), newField.visibleWhen());
+            modified(changes, Area.FIELD, key, label, "calculation", oldField.calculation(), newField.calculation());
         }
     }
 

@@ -29,9 +29,10 @@ public record DraftAssistInput(UUID applicationId, long applicationVersion, Form
         sources = List.copyOf(sources);
     }
 
-    /** 不生成敏感内容或附件；含受限列的整张明细保持人工填写，避免替换时丢失原列。 */
+    /** 不生成敏感内容、附件、组织对象、自动计算结果或带显示条件的字段；含受限列的整张明细保持人工填写，避免替换时丢失原列。 */
     public static boolean generatable(FormSchema.Field field) {
         return !Boolean.TRUE.equals(field.sensitive()) && field.type() != FormSchema.FieldType.ATTACHMENT
+                && !field.type().organization() && !field.hasRules()
                 && (field.type() != FormSchema.FieldType.TABLE || field.columns().stream().allMatch(DraftAssistInput::generatable));
     }
 

@@ -26,6 +26,7 @@ import io.agentflow.definition.DefinitionModels;
 import io.agentflow.definition.DefinitionInitiatorRequirements;
 import io.agentflow.form.FormSchema;
 import io.agentflow.notification.ApprovalNotificationService;
+import io.agentflow.organization.OrganizationChoices;
 import io.agentflow.organization.OrganizationInitiatorDirectory;
 import io.agentflow.attachment.AttachmentReferenceService;
 import org.springframework.stereotype.Service;
@@ -59,6 +60,7 @@ public class ApprovalApplicationFacade {
     private final SubprocessStopService subprocessStops;
     private final BusinessFormBindings formBindings;
     private final DefinitionStartScopeService startScopes;
+    private final OrganizationChoices organizationChoices;
 
     /** 创建应用服务。 */
     public ApprovalApplicationFacade(ApplicationRepository repository, ProcessRuntimePort processRuntime,
@@ -67,7 +69,7 @@ public class ApprovalApplicationFacade {
                                      ApprovalNotificationService notifications, OrganizationInitiatorDirectory initiators, AttachmentReferenceService attachments,
                                      SubprocessExecutionLocks executionLocks, SubprocessProgressService subprocesses,
                                      SubprocessStopService subprocessStops, BusinessFormBindings formBindings,
-                                     DefinitionStartScopeService startScopes) {
+                                     DefinitionStartScopeService startScopes, OrganizationChoices organizationChoices) {
         this.repository = repository;
         this.currentActor = currentActor;
         this.service = new ApprovalApplicationService(repository, processRuntime, rounds, audit);
@@ -83,6 +85,7 @@ public class ApprovalApplicationFacade {
         this.subprocessStops = subprocessStops;
         this.formBindings = formBindings;
         this.startScopes = startScopes;
+        this.organizationChoices = organizationChoices;
     }
 
     /** 创建申请草稿。 */
@@ -143,6 +146,7 @@ public class ApprovalApplicationFacade {
         requireWriteBinding(initial, reference);
         // 退回或撤回后的重提属于已经开始的申请，不因范围后来收紧而中断。
         if (initial.status() == ApplicationStatus.DRAFT) startScopes.requireAllowed(actor, initial.processKey());
+        organizationChoices.requireActive(actor.tenantId(), initial.formSchema(), initial.payload());
         var context = initiators.snapshot(actor, initiatorAppointmentId);
         var before = subprocesses.before(initial);
         Application application = service.submit(actor.tenantId(), id, expectedVersion, actor.userId(), context);

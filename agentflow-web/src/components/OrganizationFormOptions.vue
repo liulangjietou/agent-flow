@@ -3,7 +3,7 @@ import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { DefinitionAssigneesQuery } from '../definitionAssignees'
 import type { FormAssigneeKind, FormAssigneeOption } from '../formAssignees'
-import type { FormOption } from '../formSchema'
+import { MAX_FORM_OPTIONS, type FormOption } from '../formSchema'
 
 const props = defineProps<{ scopeKey: string; disabled: boolean; existing: FormOption[] }>()
 const emit = defineEmits<{ add: [option: FormOption] }>()
@@ -11,7 +11,7 @@ const query = reactive(new DefinitionAssigneesQuery<FormAssigneeOption>(api.form
 const opened = ref(false)
 const kind = ref<FormAssigneeKind>('PERSON')
 const options = computed(() => query.options.filter(option => option.kind === kind.value))
-const atLimit = computed(() => props.existing.length >= 50)
+const atLimit = computed(() => props.existing.length >= MAX_FORM_OPTIONS)
 function open() {
   if (props.disabled || !props.scopeKey) return
   opened.value = true
@@ -40,7 +40,7 @@ onUnmounted(() => query.clear())
         <label>添加组织选项<select value="" :disabled="disabled || atLimit || !options.length" @change="add"><option value="">请选择{{ kind === 'PERSON' ? '人员' : kind === 'DEPARTMENT' ? '部门' : '岗位' }}</option><option v-for="option in options" :key="option.id" :value="option.id" :disabled="existing.some(value => value.value === option.id)">{{ option.label }}{{ kind === 'PERSON' ? '' : ` · ${option.memberCount} 人` }}{{ kind === 'DEPARTMENT' ? option.headAvailable ? ' · 已有负责人' : ' · 未配置有效负责人' : '' }}{{ existing.some(value => value.value === option.id) ? '（已添加）' : '' }}</option></select></label>
         <p v-if="!options.length">当前没有这一类组织来源，请先在组织目录维护。</p>
       </template>
-      <p v-if="atLimit" role="status">已达到 50 个选项上限。</p>
+      <p v-if="atLimit" role="status">已达到 {{ MAX_FORM_OPTIONS }} 个选项上限。</p>
       <button type="button" class="secondary" :disabled="disabled || query.loading" @click="open">{{ query.error ? '重试读取组织目录' : '刷新组织目录' }}</button>
     </template>
   </section>

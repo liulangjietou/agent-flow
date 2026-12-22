@@ -1,19 +1,24 @@
+import { applyFormRules, requiresRulesVersion, ruleErrors, type FieldCalculation } from './formRules.js'
+
 export type FieldVisibility = 'READ_ONLY' | 'MASKED' | 'HIDDEN'
-export type FieldType = 'TEXT' | 'TEXTAREA' | 'NUMBER' | 'DATE' | 'SELECT' | 'BOOLEAN' | 'TABLE' | 'ATTACHMENT'
+export type FieldType = 'TEXT' | 'TEXTAREA' | 'NUMBER' | 'DATE' | 'SELECT' | 'BOOLEAN' | 'TABLE' | 'ATTACHMENT' | 'MULTI_SELECT' | 'PERSON' | 'DEPARTMENT'
+export const MAX_FORM_FIELDS = 100, MAX_FORM_OPTIONS = 500
 export interface FormOption { value: string; label: string }
 export interface FormField {
   key: string; label: string; type: FieldType; required: boolean; helpText?: string
   maxLength?: number; minimum?: string; maximum?: string; options?: FormOption[]; columns?: FormField[]; maxRows?: number; sensitive?: boolean | null; nodeAccess?: Record<string, FieldVisibility> | null
+  visibleWhen?: string | null; calculation?: FieldCalculation | null
 }
-export interface FormSchema { schemaVersion: 1 | 2; fields: FormField[] }
+export interface FormSchema { schemaVersion: 1 | 2 | 3; fields: FormField[] }
 export type FieldErrors = Record<string, string>
 export interface SchemaErrors { schema: string[]; fields: Array<Record<string, string>> }
 export const fieldTypes: Array<{ value: FieldType; label: string }> = [
   { value: 'TEXT', label: '单行文本' }, { value: 'TEXTAREA', label: '多行文本' },
   { value: 'NUMBER', label: '数字' }, { value: 'DATE', label: '日期' },
-  { value: 'SELECT', label: '单选' }, { value: 'BOOLEAN', label: '是 / 否' }, { value: 'TABLE', label: '重复明细' }, { value: 'ATTACHMENT', label: '附件' }
+  { value: 'SELECT', label: '单选' }, { value: 'MULTI_SELECT', label: '多选' }, { value: 'PERSON', label: '人员' }, { value: 'DEPARTMENT', label: '部门' }, { value: 'BOOLEAN', label: '是 / 否' }, { value: 'TABLE', label: '重复明细' }, { value: 'ATTACHMENT', label: '附件' }
 ]
 const errorMessages: Record<string, string> = {
+  INVALID_REFERENCE: '请从组织目录中重新选择。', REFERENCE_UNAVAILABLE: '所选人员或部门已停用或不存在，请重新选择。',
   INVALID_ATTACHMENT: '附件引用无效，请移除后重新上传。', TOO_MANY_ATTACHMENTS: '每个附件字段最多保留 10 份文件。', DUPLICATE_ATTACHMENT: '同一字段不能重复引用同一份文件。',
   TOO_MANY_ROWS: '明细行数超过此表单的上限。', TOO_MANY_CELLS: '明细总单元格数超过 2000，请减少行数。',
   REQUIRED: '请填写此项。', INVALID_TYPE: '保存的值类型不匹配，请重新填写。',
@@ -43,12 +48,13 @@ export function validateFormSchema(schema: FormSchema | null, columnsOnly = fals
   if (!schema) return { schema: [], fields: [] }
   const result: SchemaErrors = { schema: [], fields: [] }
   const reserved = new Set(['constructor', 'prototype', 'tenantId', 'applicationId', 'businessNo', 'roundNo', 'formData', 'formFieldTypes', 'lastAction'])
-  if (![1, 2].includes(schema.schemaVersion)) result.schema.push('表单格式版本不受支持。')
-  if (schema.fields.length > 50) result.schema.push('最多配置 50 个字段。')
+  if (![1, 2, 3].includes(schema.schemaVersion)) result.schema.push('表单格式版本不受支持。')
+  if (!columnsOnly && schema.schemaVersion < 3 && requiresRulesVersion(schema.fields)) result.schema.push('多选、人员、部门、显示条件和自动计算需要表单格式版本 3。')
+  if (schema.fields.length > MAX_FORM_FIELDS) result.schema.push(`最多配置 ${MAX_FORM_FIELDS} 个字段。`)
   const keyCounts = new Map<string, number>()
   for (const field of schema.fields) keyCounts.set(field.key, (keyCounts.get(field.key) ?? 0) + 1)
-  result.fields = schema.fields.map(field => {
-    const errors: Record<string, string> = {}
+  result.fields = schema.fields.map((field, index) => {
+    const errors: Record<string, string> = ruleErrors(field, schema.fields.slice(0, index), columnsOnly)
     if (field.sensitive != null && typeof field.sensitive !== 'boolean') errors.sensitive = '敏感字段配置必须是布尔值。'
     if (field.nodeAccess != null && (typeof field.nodeAccess !== 'object' || Array.isArray(field.nodeAccess) || Object.keys(field.nodeAccess).length > 200 || Object.entries(field.nodeAccess).some(([key, value]) => !key.trim() || key.length > 128 || !['READ_ONLY','MASKED','HIDDEN'].includes(value)))) errors.nodeAccess = '节点字段权限只支持只读、脱敏和隐藏。'
 
@@ -65,9 +71,9 @@ export function validateFormSchema(schema: FormSchema | null, columnsOnly = fals
       if (value != null && (field.type !== 'NUMBER' || !validDecimal(value))) errors[property] = '请输入有效十进制数字，不含空格、指数或加号；最多 38 位有效数字、18 位小数。'
     }
     if (field.type === 'NUMBER' && field.minimum != null && field.maximum != null && validDecimal(field.minimum) && validDecimal(field.maximum) && compareDecimal(field.minimum, field.maximum) > 0) errors.maximum = '最大值不能小于最小值。'
-    if (field.type === 'SELECT') {
+    if (field.type === 'SELECT' || field.type === 'MULTI_SELECT') {
       const options = field.options ?? []
-      if (!options.length || options.length > 50) errors.options = '请配置 1 至 50 个选项。'
+      if (!options.length || options.length > MAX_FORM_OPTIONS) errors.options = `请配置 1 至 ${MAX_FORM_OPTIONS} 个选项。`
       const values = new Map<string, number>()
       for (const option of options) values.set(option.value, (values.get(option.value) ?? 0) + 1)
       options.forEach((option, index) => {
@@ -77,7 +83,7 @@ export function validateFormSchema(schema: FormSchema | null, columnsOnly = fals
       })
     }
     if (field.type === 'TABLE') {
-      if (columnsOnly || schema.schemaVersion !== 2) errors.type = '重复明细仅支持格式版本 2，不能嵌套明细。'
+      if (columnsOnly || schema.schemaVersion < 2) errors.type = '重复明细需要格式版本 2 以上，不能嵌套明细。'
       if (!Array.isArray(field.columns) || !field.columns.length || field.columns.length > 20) errors.columns = '请配置 1 至 20 个明细列。'
       else if (!columnsOnly) validateFormSchema({ schemaVersion: 1, fields: field.columns }, true).fields.forEach((issues, index) => {
         for (const [key, message] of Object.entries(issues)) errors[`columns.${index}.${key}`] = message
@@ -110,6 +116,35 @@ function validDate(value: string) {
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
   return day <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
 }
+/** 列表类空数组、空文本等价于未填写；false 与 0 不是空值。 */
+export function emptyValue(value: unknown, type: FieldType): boolean {
+  if (['TABLE', 'ATTACHMENT', 'MULTI_SELECT'].includes(type)) return value == null || Array.isArray(value) && !value.length
+  return value == null || value === '' || (type === 'TEXT' || type === 'TEXTAREA') && typeof value === 'string' && !value.trim()
+}
+const identifier = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+/** 校验除重复明细外的单个非空值；数值范围只在校验填写内容时检查。 */
+export function baseValueError(field: FormField, value: unknown, bounds = true): string | null {
+  if (field.type === 'ATTACHMENT') {
+    if (!Array.isArray(value) || value.some(id => typeof id !== 'string' || !identifier.test(id))) return 'INVALID_ATTACHMENT'
+    return value.length > 10 ? 'TOO_MANY_ATTACHMENTS' : new Set(value).size !== value.length ? 'DUPLICATE_ATTACHMENT' : null
+  }
+  if (field.type === 'MULTI_SELECT') {
+    if (!Array.isArray(value)) return 'INVALID_TYPE'
+    return new Set(value).size === value.length && value.every(item => field.options?.some(option => option.value === item)) ? null : 'INVALID_OPTION'
+  }
+  if (field.type === 'BOOLEAN') return typeof value === 'boolean' ? null : 'INVALID_TYPE'
+  if (typeof value !== 'string') return 'INVALID_TYPE'
+  if (field.type === 'TEXT' || field.type === 'TEXTAREA') return [...value].length > (field.maxLength ?? 10000) ? 'TOO_LONG' : null
+  if (field.type === 'NUMBER') {
+    if (!validDecimal(value)) return 'INVALID_NUMBER'
+    if (bounds && field.minimum != null && validDecimal(field.minimum) && compareDecimal(value, field.minimum) < 0) return 'BELOW_MINIMUM'
+    return bounds && field.maximum != null && validDecimal(field.maximum) && compareDecimal(value, field.maximum) > 0 ? 'ABOVE_MAXIMUM' : null
+  }
+  if (field.type === 'DATE') return validDate(value) ? null : 'INVALID_DATE'
+  if (field.type === 'SELECT') return field.options?.some(option => option.value === value) ? null : 'INVALID_OPTION'
+  if (field.type === 'PERSON' || field.type === 'DEPARTMENT') return identifier.test(value) ? null : 'INVALID_REFERENCE'
+  return null
+}
 /** 草稿允许未填字段；真正提交时才检查必填，始终保留调用者的原始值。 */
 export function validatePayload(schema: FormSchema | null, payload: Record<string, unknown>, submit: boolean): FieldErrors {
   const errors: FieldErrors = {}
@@ -117,16 +152,12 @@ export function validatePayload(schema: FormSchema | null, payload: Record<strin
   const allowed = new Set(schema.fields.map(field => field.key))
   // 未知字段也可能叫 __proto__，定义自有属性，不能触发对象原型赋值。
   for (const key of Object.keys(payload)) if (!allowed.has(key)) Object.defineProperty(errors, key, { value: 'UNKNOWN_FIELD', enumerable: true, configurable: true, writable: true })
+  // 与服务端一致：先清除不适用字段、重算结果，再逐项校验。
+  const { values, inapplicable } = applyFormRules(schema.fields, payload)
   let tableCells = 0
   for (const field of schema.fields) {
-    const value = ownValue(payload, field.key)
-    if (field.type === 'ATTACHMENT') {
-      if (value == null || Array.isArray(value) && !value.length) { if (submit && field.required) errors[field.key] = 'REQUIRED' }
-      else if (!Array.isArray(value) || value.some(id => typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id))) errors[field.key] = 'INVALID_ATTACHMENT'
-      else if (value.length > 10) errors[field.key] = 'TOO_MANY_ATTACHMENTS'
-      else if (new Set(value).size !== value.length) errors[field.key] = 'DUPLICATE_ATTACHMENT'
-      continue
-    }
+    if (inapplicable.has(field.key)) continue
+    const value = ownValue(values, field.key)
     if (field.type === 'TABLE') {
       if (Array.isArray(value)) tableCells += value.length * (field.columns?.length ?? 0)
       if (Array.isArray(value) && tableCells > 2000) errors[field.key] = 'TOO_MANY_CELLS'
@@ -140,18 +171,9 @@ export function validatePayload(schema: FormSchema | null, payload: Record<strin
       })
       continue
     }
-    const empty = value == null || value === '' || ((field.type === 'TEXT' || field.type === 'TEXTAREA') && typeof value === 'string' && !value.trim())
-    if (empty) { if (submit && field.required) errors[field.key] = 'REQUIRED'; continue }
-    if (field.type === 'BOOLEAN') { if (typeof value !== 'boolean') errors[field.key] = 'INVALID_TYPE'; continue }
-    if (typeof value !== 'string') { errors[field.key] = 'INVALID_TYPE'; continue }
-    if (field.type === 'TEXT' || field.type === 'TEXTAREA') {
-      if ([...value].length > (field.maxLength ?? 10000)) errors[field.key] = 'TOO_LONG'
-    } else if (field.type === 'NUMBER') {
-      if (!validDecimal(value)) errors[field.key] = 'INVALID_NUMBER'
-      else if (field.minimum != null && validDecimal(field.minimum) && compareDecimal(value, field.minimum) < 0) errors[field.key] = 'BELOW_MINIMUM'
-      else if (field.maximum != null && validDecimal(field.maximum) && compareDecimal(value, field.maximum) > 0) errors[field.key] = 'ABOVE_MAXIMUM'
-    } else if (field.type === 'DATE' && !validDate(value)) errors[field.key] = 'INVALID_DATE'
-    else if (field.type === 'SELECT' && !field.options?.some(option => option.value === value)) errors[field.key] = 'INVALID_OPTION'
+    if (emptyValue(value, field.type)) { if (submit && field.required) errors[field.key] = 'REQUIRED'; continue }
+    const error = baseValueError(field, value)
+    if (error) errors[field.key] = error
   }
   return errors
 }
@@ -172,10 +194,12 @@ export function detailValueLabel(field: FormField, value: unknown): string {
 export const rawValueLabel = (value: unknown) => value == null ? '未填写' : typeof value === 'object' ? JSON.stringify(value, null, 2) : value === '' ? '未填写' : String(value)
 export function displayFields(schema: FormSchema | null | undefined, payload: Record<string, unknown>) {
   const known = new Set(schema?.fields.map(field => field.key) ?? [])
-  const configured = (schema?.fields ?? []).map(field => {
+  const inapplicable = schema ? applyFormRules(schema.fields, payload).inapplicable : new Set<string>()
+  const configured = (schema?.fields ?? []).filter(field => !inapplicable.has(field.key)).map(field => {
     const value = ownValue(payload, field.key)
     const label = field.type === 'ATTACHMENT' && Array.isArray(value) ? value.length ? `${value.length} 份附件` : '未上传' : field.type === 'TABLE' ? detailValueLabel(field, value) : field.type === 'BOOLEAN' && typeof value === 'boolean' ? value ? '是' : '否'
-      : field.type === 'SELECT' ? field.options?.find(option => option.value === value)?.label ?? rawValueLabel(value) : rawValueLabel(value)
+      : field.type === 'MULTI_SELECT' && Array.isArray(value) && value.length ? value.map(item => field.options?.find(option => option.value === item)?.label ?? rawValueLabel(item)).join('、')
+      : field.type === 'MULTI_SELECT' && Array.isArray(value) ? '未填写' : field.type === 'SELECT' ? field.options?.find(option => option.value === value)?.label ?? rawValueLabel(value) : rawValueLabel(value)
     return { key: field.key, label: field.label, value: label, extra: false }
   })
   const extra = Object.entries(payload).filter(([key]) => !known.has(key)).map(([key, value]) => ({
@@ -184,3 +208,6 @@ export function displayFields(schema: FormSchema | null | undefined, payload: Re
   }))
   return [...configured, ...extra]
 }
+
+/** 供设计器决定保存的格式版本。 */
+export function usesRulesVersion(fields: FormField[]): boolean { return requiresRulesVersion(fields) }

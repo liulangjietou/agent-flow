@@ -3,7 +3,7 @@ import { computed, onUnmounted, reactive, watch } from 'vue'
 import { api } from '../api'
 import { assigneeLabel, DefinitionAssigneesQuery } from '../definitionAssignees'
 import { approvalModes, countsRejections, isCountersignMode } from '../approvalPolicy'
-import { formAssigneeParts, formAssigneeFields, formAssigneeRelations } from '../formAssignees'
+import { formAssigneeParts, formAssigneeFields, formAssigneeRelations, formAssigneeRelationsFor } from '../formAssignees'
 import type { FormSchema } from '../formSchema'
 
 const props = defineProps<{ modelValue: string; approvalMode?: string; approvalPercentage?: string; rejectionPolicy?: string; scopeKey: string; disabled: boolean; formSchema?: FormSchema | null }>()
@@ -27,7 +27,9 @@ function chooseSource(event: Event) {
 function chooseField(event: Event) {
   const field = (event.target as HTMLSelectElement).value
   if (props.disabled || !fromField.value || !fields.value.some(value => value.key === field)) return
-  emit('beforeChange'); emit('update:modelValue', `field:${field}:${fieldSelection.value.relation}`)
+  const relations = formAssigneeRelationsFor(fields.value.find(value => value.key === field)?.type)
+  const relation = relations.some(value => value.value === fieldSelection.value.relation) ? fieldSelection.value.relation : relations[0]!.value
+  emit('beforeChange'); emit('update:modelValue', `field:${field}:${relation}`)
 }
 function chooseRelation(event: Event) {
   const relation = (event.target as HTMLSelectElement).value
@@ -90,8 +92,8 @@ onUnmounted(() => query.clear())
       <p>节点职责须选择“项目负责人全员会签”，费用明细须设为可见只读；表单须有必填布尔字段 hasProjectAllocation。含项目的路径必须经过本节点，无项目路径须跳过本节点。</p>
     </template>
     <template v-else-if="fromField">
-      <label>来源字段<select :value="fieldSelection.fieldKey" :disabled="disabled || !fields.length" @change="chooseField"><option value="">请选择必填单选字段</option><option v-if="fieldSelection.fieldKey && !fields.some(field => field.key === fieldSelection.fieldKey)" :value="fieldSelection.fieldKey">{{ fieldSelection.fieldKey }}（来源已失效）</option><option v-for="field in fields" :key="field.key" :value="field.key">{{ field.label }} · {{ field.key }}</option></select></label>
-      <label>组织关系<select :value="fieldSelection.relation" :disabled="disabled" @change="chooseRelation"><option v-if="!formAssigneeRelations.some(value => value.value === fieldSelection.relation)" :value="fieldSelection.relation">待修复关系：{{ fieldSelection.relation || '未选择' }}</option><option v-for="relation in formAssigneeRelations" :key="relation.value" :value="relation.value">{{ relation.label }}</option></select></label>
+      <label>来源字段<select :value="fieldSelection.fieldKey" :disabled="disabled || !fields.length" @change="chooseField"><option value="">请选择必填的单选、人员或部门字段</option><option v-if="fieldSelection.fieldKey && !fields.some(field => field.key === fieldSelection.fieldKey)" :value="fieldSelection.fieldKey">{{ fieldSelection.fieldKey }}（来源已失效）</option><option v-for="field in fields" :key="field.key" :value="field.key">{{ field.label }} · {{ field.key }}</option></select></label>
+      <label>组织关系<select :value="fieldSelection.relation" :disabled="disabled" @change="chooseRelation"><option v-if="!formAssigneeRelations.some(value => value.value === fieldSelection.relation)" :value="fieldSelection.relation">待修复关系：{{ fieldSelection.relation || '未选择' }}</option><option v-for="relation in formAssigneeRelationsFor(fields.find(field => field.key === fieldSelection.fieldKey)?.type)" :key="relation.value" :value="relation.value">{{ relation.label }}</option></select></label>
       <p v-if="!fields.length" role="alert" class="assignee-error">请先添加顶层必填单选字段，并从组织目录添加选项。</p>
       <p v-else-if="!fields.some(field => field.key === fieldSelection.fieldKey)" role="alert" class="assignee-error">请选择有效来源字段；已有配置不会自动替换。</p>
       <p>提交时根据所选组织固定本轮名单，退回或撤回后重提会重新解析。组织关系缺失、没有审批人或冻结人员失去审批资格时阻止推进。</p>

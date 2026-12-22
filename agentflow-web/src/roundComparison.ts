@@ -34,6 +34,8 @@ function displayValue(present: boolean, value: unknown, field?: FormField): Comp
     const keys = new Set([...columns.keys(), ...Object.keys(row)])
     return `第 ${index + 1} 行：` + [...keys].map(key => `${columns.get(key)?.label ?? key}：${displayValue(Object.prototype.hasOwnProperty.call(row, key), row[key], columns.get(key)).text}`).join('；')
   }).join('\n') : '空明细（0 行）' }
+  if (field?.type === 'MULTI_SELECT' && Array.isArray(value)) return { present, type: '选项原值', text: value.length
+    ? value.map(item => { const option = field.options?.find(option => option.value === item); return option ? `${option.label}（${String(item)}）` : String(item) }).join('、') : '未选择' }
   if (typeof value === 'object') return { present, text: JSON.stringify(value, null, 2), type: Array.isArray(value) ? '数组' : '对象' }
   if (field?.type === 'SELECT') {
     const option = field.options?.find(option => option.value === value)

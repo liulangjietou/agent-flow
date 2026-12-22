@@ -1,6 +1,6 @@
 # 版本化申请表单
 
-表单是流程定义发布内容的一部分，与流程图共用 `key + version` 和草稿 `revision`。`schemaVersion` 只表示表单格式版本，支持 `1`（基础字段）和 `2`（增加重复明细）；业务表单版本由所属流程定义版本标识。已发布内容不可原地修改，复制新草稿并发布下一版不会改变旧申请。
+表单是流程定义发布内容的一部分，与流程图共用 `key + version` 和草稿 `revision`。`schemaVersion` 只表示表单格式版本，支持 `1`（基础字段）、`2`（增加重复明细）和 `3`（增加多选、人员、部门、显示条件和自动计算，见[表单规则](form-rules.md)）；业务表单版本由所属流程定义版本标识。已发布内容不可原地修改，复制新草稿并发布下一版不会改变旧申请。
 
 ## 配置与接口
 
@@ -31,9 +31,9 @@
 
 数字允许负号、前导零和小数，不接受指数、加号或首尾空格；原字符串最长 80 个字符，精度最多 38 位、小数位最多 18 位。前端不转为 JavaScript `Number`，以免损失精度；服务端不接受 JSON 浮点数字代替这类字段的十进制字符串。金融单据的币种、核算和费用明细仍属于独立财务领域，通用数字字段不代替这些规则。
 
-字段最多 50 个，标识以英文字母开头，仅包含字母、数字、下划线且最多 64 位。字段标识和选项值不可重复，单选最多 50 个选项。`constructor`、`prototype` 与租户、申请、轮次等系统变量保留字不能作为字段标识；`__proto__` 不符合首字符规则。`toString` 等合法字段按对象自身属性读取，不读取继承的原型属性。标题、业务单号、绑定流程版本属于申请自身，不放入表单字段。
+字段最多 100 个，标识以英文字母开头，仅包含字母、数字、下划线且最多 64 位。字段标识和选项值不可重复，单选和多选最多 500 个选项。`constructor`、`prototype` 与租户、申请、轮次等系统变量保留字不能作为字段标识；`__proto__` 不符合首字符规则。`toString` 等合法字段按对象自身属性读取，不读取继承的原型属性。标题、业务单号、绑定流程版本属于申请自身，不放入表单字段。
 
-服务端严格检查 schema 三层属性白名单：根对象仅接受 `schemaVersion`、`fields`；字段仅接受 `key`、`label`、`type`、`required`、`helpText`、`maxLength`、`minimum`、`maximum`、`options`、`columns`、`maxRows`；明细列只允许基础字段，不能嵌套明细；选项仅接受 `value`、`label`。未知属性即使值为 `null` 也返回 `INVALID_FORM_SCHEMA`，不会被静默删除。例如拼错的 `maximun`、当前尚未支持的 `readOnly` 或 `visibleTo` 都不能保存为已生效的配置。
+服务端严格检查 schema 三层属性白名单：根对象仅接受 `schemaVersion`、`fields`；字段仅接受 `key`、`label`、`type`、`required`、`helpText`、`maxLength`、`minimum`、`maximum`、`options`、`columns`、`maxRows`、`sensitive`、`nodeAccess`、`visibleWhen`、`calculation`；明细列只允许基础字段，不能嵌套明细；选项仅接受 `value`、`label`。未知属性即使值为 `null` 也返回 `INVALID_FORM_SCHEMA`，不会被静默删除。例如拼错的 `maximun`、当前尚未支持的 `readOnly` 或 `visibleTo` 都不能保存为已生效的配置。
 
 ## 草稿、提交与快照
 
@@ -43,7 +43,7 @@
 
 申请还在 `runtime_definition_id` 保存创建时解析的实际引擎定义 ID。服务端先选择当前租户已发布定义；仅在没有对应租户定义时，允许使用内置 `expense-reimbursement` v1。表单快照与实际定义来源共同冻结，后续出现同 key、同版本的租户定义不会替换先前绑定的内置定义。补正接口不能修改该 ID；启动时按 ID 查找并再次核对租户、key 和版本。绑定的定义缺失或不匹配时返回 `422 PROCESS_DEFINITION_NOT_FOUND`，不切换到其他来源。
 
-字段校验失败为 `422 FORM_VALIDATION_FAILED`，响应的 `details.fieldErrors` 按字段标识返回稳定错误码：`REQUIRED`、`INVALID_TYPE`、`INVALID_NUMBER`、`INVALID_DATE`、`INVALID_OPTION`、`TOO_LONG`、`BELOW_MINIMUM`、`ABOVE_MAXIMUM`、`UNKNOWN_FIELD`。错误不回显用户填入的正文。配置不合法使用 `INVALID_FORM_SCHEMA`；JSON 绑定失败可能先返回 400。
+字段校验失败为 `422 FORM_VALIDATION_FAILED`，响应的 `details.fieldErrors` 按字段标识返回稳定错误码：`REQUIRED`、`INVALID_TYPE`、`INVALID_NUMBER`、`INVALID_DATE`、`INVALID_OPTION`、`TOO_LONG`、`BELOW_MINIMUM`、`ABOVE_MAXIMUM`、`UNKNOWN_FIELD`、`INVALID_REFERENCE`、`REFERENCE_UNAVAILABLE`。错误不回显用户填入的正文。配置不合法使用 `INVALID_FORM_SCHEMA`；JSON 绑定失败可能先返回 400。
 
 ## 条件与运行时
 
