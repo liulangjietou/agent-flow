@@ -8,7 +8,7 @@ export const calculationOperations = [
   { value: 'SUM', label: '合计' }, { value: 'SUBTRACT', label: '依次相减' }, { value: 'MULTIPLY', label: '相乘' }, { value: 'DAYS', label: '起止日期天数（含首尾）' }
 ] as const
 export const presenceOnlyTypes = ['TABLE', 'ATTACHMENT', 'MULTI_SELECT', 'PERSON', 'DEPARTMENT']
-const ownRestricted = (field: FormField) => !!field.sensitive || Object.values(field.nodeAccess ?? {}).some(access => access !== 'READ_ONLY')
+const ownRestricted = (field: FormField) => !!field.sensitive || Object.values(field.nodeAccess ?? {}).some(access => access === 'MASKED' || access === 'HIDDEN')
 const restricted = (field: FormField) => ownRestricted(field) || !!field.columns?.some(ownRestricted)
 
 const ownRules = (field: FormField) => field.visibleWhen != null || field.calculation != null

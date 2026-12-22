@@ -27,7 +27,7 @@ public interface ProcessRuntimePort {
     /** 启动与申请版本绑定的流程实例。 */
     StartedProcess start(StartProcessCommand command);
 
-    /** 核定业务金额变化仅更新当前唯一实例的派生路由，不启动或结束任务。 */
+    /** 审批中的核定金额或节点填写只更新当前唯一实例的条件数据，不启动或结束任务。 */
     void updateBusinessPayload(UpdateBusinessPayload command);
 
     /**

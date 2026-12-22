@@ -5,9 +5,9 @@ import FieldPermissionPreview from './FieldPermissionPreview.vue'
 import FieldRules from './FieldRules.vue'
 import OrganizationFormOptions from './OrganizationFormOptions.vue'
 import type { FormOption } from '../formSchema'
-import { MAX_FORM_FIELDS, MAX_FORM_OPTIONS, usesRulesVersion, defaultFormSchema, fieldTypes, validatePayload, validateFormSchema, ownValue, type FieldErrors, type FieldVisibility, type FieldType, type FormField, type FormSchema } from '../formSchema'
+import { canGrantEditing, MAX_FORM_FIELDS, MAX_FORM_OPTIONS, usesRulesVersion, defaultFormSchema, fieldTypes, validatePayload, validateFormSchema, ownValue, type FieldErrors, type FieldVisibility, type FieldType, type FormField, type FormSchema } from '../formSchema'
 
-const props = defineProps<{ modelValue: FormSchema | null; disabled: boolean; columnsOnly?: boolean; approvalNodes?: Array<{ id: string; name: string }>; scopeKey?: string }>()
+const props = defineProps<{ modelValue: FormSchema | null; disabled: boolean; columnsOnly?: boolean; approvalNodes?: Array<{ id: string; name: string; type?: string }>; scopeKey?: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: FormSchema]; beforeChange: [] }>()
 const headingId = useId()
 const fieldLimit = computed(() => props.columnsOnly ? 20 : MAX_FORM_FIELDS)
@@ -37,6 +37,8 @@ function permissionNodes(field: FormField) {
   for (const id of Object.keys(field.nodeAccess ?? {})) if (!nodes.some(node => node.id === id)) nodes.push({ id, name: `已删除节点 ${id}（请选择默认以清除）` })
   return nodes
 }
+/** 只有人工审批节点可以填写；费用审批等业务单据的内容由业务模块维护。 */
+function canEditAt(field: FormField, node: { id: string; type?: string }) { return !props.columnsOnly && node.type === 'USER_TASK' && canGrantEditing(field) }
 function permission(field: FormField, id: string, event: Event) {
   if (props.disabled) return
   emit('beforeChange')
@@ -149,8 +151,8 @@ function checkPreview() { previewErrors.value = validatePayload(props.modelValue
           </div>
           <div class="field-permissions">
             <label class="required-toggle"><input v-model="row.field.sensitive" type="checkbox" :aria-label="`字段 ${index + 1} 敏感`" @focus="emit('beforeChange')" @change="publish" /> 敏感字段：默认向非申请人脱敏</label>
-            <details><summary>审批节点字段权限</summary><p>申请人仅在草稿、退回、撤回时编辑。审批节点始终只读；未处于相应节点的管理员同样受字段限制。同时处于多个节点时，按更严格的权限显示。</p>
-              <label v-for="node in permissionNodes(row.field)" :key="node.id">{{ node.name }}<select :value="row.field.nodeAccess?.[node.id] ?? ''" @change="permission(row.field, node.id, $event)"><option value="">默认（敏感字段脱敏，其余只读）</option><option value="READ_ONLY">可见原值 · 只读</option><option value="MASKED">脱敏</option><option value="HIDDEN">隐藏</option></select></label>
+            <details><summary>审批节点字段权限</summary><p>申请人仅在草稿、退回、撤回时编辑。审批节点默认只读；设为“可填写”后，该节点的直接办理人可以修改此字段，修改会留痕并影响后续流程条件。未处于相应节点的管理员同样受字段限制。同时处于多个节点时，按更严格的权限显示。</p>
+              <label v-for="node in permissionNodes(row.field)" :key="node.id">{{ node.name }}<select :value="row.field.nodeAccess?.[node.id] ?? ''" @change="permission(row.field, node.id, $event)"><option value="">默认（敏感字段脱敏，其余只读）</option><option v-if="canEditAt(row.field, node) || row.field.nodeAccess?.[node.id] === 'EDITABLE'" value="EDITABLE">可填写</option><option value="READ_ONLY">可见原值 · 只读</option><option value="MASKED">脱敏</option><option value="HIDDEN">隐藏</option></select></label>
               <p v-if="!permissionNodes(row.field).length">添加审批节点后即可配置。</p>
               <p v-if="configError(index, 'nodeAccess')" class="config-error">{{ configError(index, 'nodeAccess') }}</p>
             </details>

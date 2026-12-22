@@ -73,6 +73,11 @@
 
 管理员可用 `GET /api/v1/operations/applications` 检索租户申请摘要，按创建时间稳定分页；筛选和角色边界见 [管理员申请检索](application-search.md)。原 `/applications` 数组接口仍作为兼容入口，管理员 UI 已切换为分页查询。
 
+## 组织选择与节点填写
+
+- `/organization/choices` 和 `/organization/choices/names` 供人员、部门字段查找和回显名称，见[表单规则](form-rules.md)。
+- `/tasks/{taskId}/fields` 读取和保存当前节点可填写的字段，`/applications/{id}/field-changes` 读取修改记录，见[审批节点填写字段](task-fields.md)。
+
 ## 字段权限预览
 
 流程设计者可调用 `POST /api/v1/process-definitions/field-preview`，提交 `formSchema`、`values`、`nodeIds` 查看测试内容的字段投影。空节点集合表示没有节点身份的管理员，多个节点取更严格规则；结果为 `schema`、`payload`、`restricted`，隐藏字段同时移除配置与值，脱敏值固定为“已脱敏”。该入口只对调用方提供的内容计算，不接收申请 ID、不读取真实业务内容，要求 ADMIN 或 PROCESS_ADMIN，并返回 no-store。调用链和当前范围验收见[任职上下文与字段权限实施记录](organization-context-and-field-permissions.md)。

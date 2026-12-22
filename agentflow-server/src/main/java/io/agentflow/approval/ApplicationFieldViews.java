@@ -70,6 +70,15 @@ public class ApplicationFieldViews {
                 round.completedAt(), view.schema(), round.initiatorContext(), round.risk());
     }
 
+    /** 审批中的修改沿用当轮字段权限；只展示发生变化的字段，不携带引用其他字段的规则。 */
+    public FormFieldProjection changedFields(Application application, int roundNo, Set<String> keys, Map<String, Object> values) {
+        var round = rounds.findByRound(application.tenantId(), application.id(), roundNo)
+                .orElseThrow(() -> new DomainException(ErrorCode.NOT_FOUND, "Submission round not found"));
+        var changed = new FormSchema(round.formSchema().schemaVersion(), round.formSchema().fields().stream()
+                .filter(field -> keys.contains(field.key())).map(FormSchema.Field::withoutRules).toList());
+        return project(application, changed, values, round.processInstanceId());
+    }
+
     /** 自由文本模型结果无法可靠逐字段脱敏；看不到完整输入的身份不能读取这次完整运行记录。 */
     public void requireFullAssistInput(Application application, int roundNo) {
         var round = rounds.findByRound(application.tenantId(), application.id(), roundNo).orElse(null);

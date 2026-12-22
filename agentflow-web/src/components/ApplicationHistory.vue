@@ -28,7 +28,7 @@ const actionOptions = [
   ['SERVICE_TASK_COMPLETED', '服务任务已完成'],
   ['SUBPROCESS_COMPLETED', '子审批完成并接续'],
   ['SUBPROCESS_STOPPED', '父子审批停止联动'],
-  ['RETURN_TO_NODE', '退回到指定节点'], ['APPEND_APPROVER', '同意并追加审批人'], ['VOTE_REJECT', '会签反对票'],
+  ['RETURN_TO_NODE', '退回到指定节点'], ['FILL_FIELDS', '审批节点填写字段'], ['APPEND_APPROVER', '同意并追加审批人'], ['VOTE_REJECT', '会签反对票'],
   ['ADD_SIGNER', '增加会签人'], ['REMOVE_SIGNER', '移除会签人'],
   ['RETURN', '退回申请'], ['REJECT', '驳回申请'], ['APPROVE', '审批通过']
 ]

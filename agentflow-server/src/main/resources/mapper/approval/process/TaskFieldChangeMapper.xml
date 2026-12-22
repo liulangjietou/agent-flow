@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.agentflow.approval.process.mapper.TaskFieldChangeMapper">
+    <insert id="append">
+        INSERT INTO task_field_change(id,tenant_id,application_id,round_no,application_version,task_id,node_id,node_name,actor_id,before_json,after_json,changed_at)
+        VALUES(#{id},#{tenantId},#{applicationId},#{roundNo},#{applicationVersion},#{taskId},#{nodeId},#{nodeName},#{actorId},#{beforeJson},#{afterJson},#{changedAt})
+    </insert>
+    <select id="findAll" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT id,round_no,application_version,node_id,node_name,actor_id,before_json,after_json,changed_at FROM task_field_change
+        WHERE tenant_id=#{tenantId} AND application_id=#{applicationId} ORDER BY application_version
+    </select>
+</mapper>

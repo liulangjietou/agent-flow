@@ -2,6 +2,7 @@
 import WorkspaceTabs from './WorkspaceTabs.vue'
 import SubmissionRiskStatus from './SubmissionRiskStatus.vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import FieldChanges from './FieldChanges.vue'
 import RoundDiagram from './RoundDiagram.vue'
 import SubprocessRelations from './SubprocessRelations.vue'
 import type { RelatedRound } from '../subprocessRelations'
@@ -309,7 +310,7 @@ onUnmounted(() => { initiatorRequirements.clear(); returnFocus?.focus() })
           <dl v-if="!application.formSchema && extraFields.length" class="payload-list"><template v-for="[key, value] in extraFields" :key="key"><dt>{{ fieldLabel(key) }}</dt><dd>{{ valueLabel(value) }}</dd></template></dl>
           <div class="record-actions"><span>{{ dirty ? '有未保存的修改' : '当前内容已保存' }}</span><button type="button" class="secondary" :disabled="uploading || saving || draftAssistBusy || draftAssistDirty || writesBlocked || !dirty || cancellationOpen" @click="save()">保存修改</button><button class="primary" :disabled="uploading || saving || draftAssistBusy || draftAssistDirty || writesBlocked || cancellationOpen">{{ saving ? '处理中…' : application.status === 'DRAFT' ? '提交申请' : '重新提交审批' }}</button></div>
         </form>
-        <template v-else><h3 class="record-section-title">{{ application.title }}</h3><FormFields :schema="application.formSchema" :model-value="application.payload" :attachment-context="{ applicationId: application.id, scopeKey }" readonly /><p class="unavailable">{{ application.createdBy !== userId ? '只有申请人可在草稿、退回或撤回状态下修改内容。' : '当前申请不可编辑，可查看下方提交记录。' }}</p></template>
+        <template v-else><h3 class="record-section-title">{{ application.title }}</h3><FormFields :schema="application.formSchema" :model-value="application.payload" :attachment-context="{ applicationId: application.id, scopeKey }" readonly /><p class="unavailable">{{ application.createdBy !== userId ? '只有申请人可在草稿、退回或撤回状态下修改内容。' : '当前申请不可编辑，可查看下方提交记录。' }}</p><FieldChanges v-if="application.formSchema" :application-id="application.id" :scope-key="scopeKey" :version="application.version" /></template>
         <DraftAssistPanel v-if="!application.businessReference && application.formSchema && application.createdBy === userId" :application-id="application.id" :scope-key="scopeKey" :version="application.version" :editable="canEdit" :application-dirty="dirty" :locked="saving || uploading || writesBlocked || cancellationOpen || withdrawalOpen" @busy="draftAssistBusy = $event" @dirty="draftAssistDirty = $event" @saved="draftAssistSaved" />
         <section v-if="canEdit" class="withdrawal-panel" aria-label="作废申请">
           <template v-if="!cancellationOpen">

@@ -180,6 +180,20 @@ public final class Application {
         this.payload = copyPayload(payload); version++;
     }
 
+    /**
+     * 当前节点的办理人填写已授权字段；申请继续审批，原提交轮次不变。
+     * 结构化业务单据的内容由业务实体维护，不能从表单入口修改。
+     */
+    public void fillTaskFields(long expectedVersion, String nodeId, Map<String, Object> changes) {
+        checkVersion(expectedVersion);
+        requireInApproval();
+        if (businessReference != null || formSchema == null) {
+            throw new DomainException(ErrorCode.TASK_FIELD_NOT_EDITABLE, "This application has no fields that can be filled during approval");
+        }
+        payload = copyPayload(formSchema.fillAtNode(nodeId, payload, changes));
+        version++;
+    }
+
     /** 正文与附件共用可编辑状态，上传不能借草稿入口修改审批中的证据。 */
     public void requireEditable(long expectedVersion) {
         checkVersion(expectedVersion);

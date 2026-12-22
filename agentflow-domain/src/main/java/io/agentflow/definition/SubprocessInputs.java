@@ -61,7 +61,7 @@ public final class SubprocessInputs {
             throw invalid("SUBPROCESS_INPUT_NOT_READABLE", "Hidden or masked input cannot be passed to a subprocess");
         }
         boolean restricted = Boolean.TRUE.equals(source.sensitive()) || source.nodeAccess() != null
-                && source.nodeAccess().values().stream().anyMatch(value -> value != FieldVisibility.READ_ONLY);
+                && source.nodeAccess().values().stream().anyMatch(FieldVisibility::restrictsReading);
         if (restricted && !Boolean.TRUE.equals(target.sensitive())) {
             throw invalid("SUBPROCESS_INPUT_SENSITIVITY_LOSS", "Subprocess fields must retain the source sensitivity");
         }
