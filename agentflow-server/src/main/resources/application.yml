@@ -90,6 +90,9 @@ agentflow:
       jdbc-enabled: ${AGENTFLOW_JDBC_SESSIONS:false}
     backchannel:
       enabled: ${AGENTFLOW_OIDC_BACKCHANNEL_LOGOUT:false}
+    # 到期前用身份源签发的刷新令牌续期；启用后刷新令牌保存在服务端会话。
+    refresh:
+      enabled: ${AGENTFLOW_OIDC_SESSION_REFRESH:false}
   web:
     allowed-origin: ${AGENTFLOW_WEB_ORIGIN:http://localhost:5173}
 

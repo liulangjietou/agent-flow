@@ -1,4 +1,5 @@
 import { agentPath, readExpenseAgent, readAgentPreview, validateAgentMutation, readHandlingReads, validateReadRecovery, type AgentScope, type AgentPreview, type ExpenseAgentView } from './expenseAgent.js'
+import type { EnterpriseSession } from './sessionRefresh'
 import { handlingPath, readHandlingTasks, validateHandlingReceipt, readAgentUsage, type HandlingTask, type HandlingStart, type HandlingInspect, type HandlingReceipt } from './expenseHandling.js'
 import { readProjectOwners } from './expenseProjectApproval.js'
 import { readPriorRequestPage, readPriorAssessments } from './expensePriorControl.js'
@@ -89,7 +90,7 @@ import type { PlanItem, PlanDetail, PlanCreate, PlanRevise, PlanReceipt, PlanVer
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api/v1'
 
 /** 登录方式由部署配置决定，防伪令牌只保留在内存。@author owlzhangfq@gmail.com */
-export interface AuthOptions { mode: 'DEMO' | 'OIDC' | 'UNCONFIGURED'; loginUrl?: string; csrfHeader?: string; csrfToken?: string; csrfParameter?: string; providerLogoutUrl?: string }
+export interface AuthOptions { mode: 'DEMO' | 'OIDC' | 'UNCONFIGURED'; loginUrl?: string; csrfHeader?: string; csrfToken?: string; csrfParameter?: string; providerLogoutUrl?: string; sessionRefreshUrl?: string }
 const AUTH_OPTIONS_TIMEOUT_MS = 10_000
 let authentication: AuthOptions | null = null
 let requestActor: Pick<Actor, 'tenantId' | 'userId'> | null = null
@@ -425,6 +426,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       ATTACHMENT_STORAGE_UNAVAILABLE: '附件存储未配置或暂时不可用，请联系管理员。',
       ATTACHMENT_INTEGRITY_FAILED: '文件缺失或完整性校验失败，未提供下载。请联系管理员核对备份和存储。',
       INVALID_ATTACHMENT_REFERENCE: '附件不属于本申请的这个字段，请重新上传。',
+      SESSION_REFRESH_UNAVAILABLE: '当前登录无法自动续期，请在到期前保存内容并重新登录。',
       CSRF_INVALID: '会话验证信息已失效，请刷新登录状态后恢复原操作。',
       AUDIT_EXPORT_LIMIT_EXCEEDED: '匹配操作超过 10,000 条，请按操作日期、账号或关联申请缩小筛选后再导出。未生成截断文件。',
       AUDIT_EXPORT_BUSY: '服务正在生成另一份审计导出，请稍后重试。',
@@ -927,7 +929,8 @@ export const api = {
         || options.mode === 'OIDC' && (options.loginUrl !== '/api/v1/auth/oidc/authorize/enterprise'
           || options.csrfHeader !== 'X-CSRF-TOKEN' || !options.csrfToken || API_BASE !== '/api/v1'
           || options.providerLogoutUrl != null && (options.providerLogoutUrl !== '/api/v1/auth/oidc/logout/enterprise'
-            || options.csrfParameter !== '_csrf'))) {
+            || options.csrfParameter !== '_csrf')
+          || options.sessionRefreshUrl != null && options.sessionRefreshUrl !== '/api/v1/auth/session/refresh')) {
       throw { status: 0, code: 'AUTH_CONFIGURATION_INVALID', message: '登录配置无效，企业登录需要使用同源入口，请联系管理员。' } satisfies ApiError
     }
     authentication = options
@@ -1012,6 +1015,15 @@ export const api = {
   applicationAudit: (id: string, query: HistoryQuery = {}) => request<HistoryPage>('/applications/' + encodeURIComponent(id) + '/audit' + historyQuery(query)),
   login: (body: { tenantId: string; username: string; password: string }) => request<{ token: string; user: Actor }>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   me: () => request<{ actor: Actor }>('/auth/me'),
+  refreshSession: async () => {
+    const expected = requestActor
+    const session = await request<EnterpriseSession>('/auth/session/refresh', { method: 'POST', cache: 'no-store' })
+    if (!expected || session?.actor?.tenantId !== expected.tenantId || session.actor.userId !== expected.userId || !Array.isArray(session.actor.roles)
+        || typeof session.expiresAt !== 'string' || !Number.isFinite(Date.parse(session.expiresAt))) {
+      throw { status: 0, code: 'INVALID_RESPONSE', message: '会话续期结果无法核对，当前登录仍按原到期时间有效。' } satisfies ApiError
+    }
+    return session
+  },
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   prepareProviderLogout: async () => {
     const original = requestActor

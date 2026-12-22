@@ -3655,6 +3655,80 @@
         }
       }
     },
+    "/api/v1/auth/session/refresh": {
+      "post": {
+        "operationId": "refreshEnterpriseSession",
+        "tags": [
+          "认证"
+        ],
+        "summary": "续期企业会话",
+        "description": "仅在部署启用 agentflow.auth.refresh.enabled 时可用，需要 CSRF 和 X-AgentFlow-Actor。距离到期超过两分钟时只返回现有到期时间；临近到期时用服务端会话中的刷新令牌换取新的 ID Token，核对同一账号后按最新角色更新会话。响应不含令牌。身份源拒绝或未签发刷新令牌时返回 409 / SESSION_REFRESH_UNAVAILABLE，原会话在到期前继续有效。",
+        "x-access": "当前已登录账号",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF 验证失败（CSRF_INVALID）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "当前会话无法续期（SESSION_REFRESH_UNAVAILABLE）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "身份源暂不可用（AUTHENTICATION_UNAVAILABLE），可稍后重试",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/logout": {
       "post": {
         "operationId": "logout",
@@ -64802,6 +64876,10 @@
           "providerLogoutUrl": {
             "type": "string",
             "description": "可选同源企业退出 POST 入口，仅身份服务支持时返回"
+          },
+          "sessionRefreshUrl": {
+            "type": "string",
+            "description": "可选同源续期 POST 入口，仅部署启用会话续期时返回"
           }
         }
       },
@@ -100831,6 +100909,23 @@
           "assignee",
           "auditEventId"
         ]
+      },
+      "EnterpriseSession": {
+        "type": "object",
+        "required": [
+          "actor",
+          "expiresAt"
+        ],
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "当前企业会话的到期时间；仍受会话空闲超时约束。"
+          }
+        }
       }
     }
   }

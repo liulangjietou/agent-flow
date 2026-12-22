@@ -119,6 +119,7 @@ import UnsavedConfirmationDialog from './components/UnsavedConfirmationDialog.vu
 import EnterpriseLogoutDialog from './components/EnterpriseLogoutDialog.vue'
 import { UnsavedConfirmation } from './unsavedConfirmation'
 import { cloneSchema, defaultFormSchema, validatePayload, type FieldErrors, type FormSchema } from './formSchema'
+import { createSessionKeeper } from './sessionRefresh'
 import { api, bindAuthenticationActor, writeRequests, type AuthOptions, type Actor, type ApiError, type Application, type Definition, type Graph, type GraphEdge, type Task, type TaskActionInput, type TemplateCopyInput, type SimulationResult, type ComparisonChange, type InboxMessage, type FinancialNotificationTarget, type VoucherNotificationTarget, type BudgetNotificationTarget, type ReversalNotificationTarget, type DisbursementReturnNotificationTarget, type RepaymentReviewNotificationTarget, type ExpensePartialAdjustmentNotificationTarget, type ExpenseAdjustmentNotificationTarget, type SupplierPayableNotificationTarget, type BudgetAdjustmentNotificationTarget, type RepaymentNotificationTarget, type ExpenseReturnNotificationTarget, type SupplierReturnNotificationTarget, type SupplierAdjustmentNotificationTarget, type SupplierSettlementNotificationTarget, type ExpenseSettlementNotificationTarget, type ReversalCheckNotificationTarget } from './api'
 import type { PendingWrite } from './pendingWrites.js'
 import { rememberDraftRun, type DraftAssistReceipt } from './draftAssist'
@@ -1609,6 +1610,13 @@ function enterpriseLogin() {
   if (authOptions.value?.mode === 'OIDC' && !busy.value) window.location.assign(authOptions.value.loginUrl!)
 }
 function authenticationRequired() { if (loggedIn.value) sessionExpired.value = true }
+/** 部署启用续期时在到期前延长登录；角色变化后更新入口，不影响正在填写的内容。 */
+const sessionKeeper = createSessionKeeper({
+  refresh: api.refreshSession,
+  accept: session => { if (actor.value && JSON.stringify(actor.value.roles) !== JSON.stringify(session.actor.roles)) actor.value = { ...actor.value, roles: session.actor.roles } }
+})
+watch(() => loggedIn.value && !sessionExpired.value && authOptions.value?.mode === 'OIDC' && !!authOptions.value.sessionRefreshUrl,
+  active => { if (active) sessionKeeper.start(); else sessionKeeper.stop() })
 function reopenEnterpriseLogin() {
   if (authOptions.value?.mode === 'OIDC') window.open(authOptions.value.loginUrl!, '_blank', 'noopener,noreferrer')
 }
@@ -1645,7 +1653,7 @@ onMounted(async () => {
   await loadAuthentication()
 })
 onBeforeUnmount(() => { clearValidation(true); taskCountRequest?.abort(); taskDetailRequest?.abort(); viewActive = false; autosave.dispose(); cancelCanvasInteraction(); confirmation.dispose() })
-onUnmounted(() => { restoredDefinition.clear(); applicationSelection.clear(); unsubscribeWrites(); window.removeEventListener('beforeunload', warnBeforeUnload); window.removeEventListener('agentflow:authentication-required', authenticationRequired) })
+onUnmounted(() => { sessionKeeper.stop(); restoredDefinition.clear(); applicationSelection.clear(); unsubscribeWrites(); window.removeEventListener('beforeunload', warnBeforeUnload); window.removeEventListener('agentflow:authentication-required', authenticationRequired) })
 </script>
 
 <template>

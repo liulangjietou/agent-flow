@@ -23,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -48,6 +49,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -229,6 +231,33 @@ class TimerWaitIntegrationTest {
         doReturn(new Actor("demo", "admin", Set.of("EMPLOYEE"))).when(auth).authenticate("former-timer-admin");
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path).header("Idempotency-Key", key)
                 .header("Authorization", "Bearer former-timer-admin").contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void transientFailuresKeepTheOriginalWaitForAutomaticRetryUntilAttemptsRunOut() throws Exception {
+        String id = submitted(graph(true, false)); Job job = timer(id);
+        doThrow(new CannotAcquireLockException("Simulated lock timeout")).when(inbox).append(anyString(), any(InboxMessage.class));
+        for (int remaining = job.getRetries() - 1; remaining > 0; remaining--) {
+            Throwable failure = catchThrowable(() -> waits.advance(job.getId(), Instant.now()));
+            waits.failed(job.getId(), (RuntimeException) failure);
+            assertThat(timer(id).getRetries()).isEqualTo(remaining);
+            assertThat(timer(id).getDuedate()).isEqualTo(job.getDuedate());
+            assertThat(read(timers(id), "alice").path("items").get(0).path("state").asText()).isEqualTo("WAITING");
+        }
+        assertThat(application(id).path("version").asLong()).isEqualTo(2); assertThat(auditCount(id, "TIMER_FAILED")).isZero();
+        waits.failed(job.getId(), (RuntimeException) catchThrowable(() -> waits.advance(job.getId(), Instant.now())));
+        assertThat(read(timers(id), "admin").path("items").get(0).path("state").asText()).isEqualTo("FAILED");
+        assertThat(auditCount(id, "TIMER_FAILED")).isEqualTo(1);
+    }
+
+    @Test
+    void theNextScanContinuesAWaitAfterATransientFailure() throws Exception {
+        String id = submitted(graph(true, false)); Job job = timer(id);
+        doThrow(new CannotAcquireLockException("Simulated lock timeout")).when(inbox).append(anyString(), any(InboxMessage.class));
+        waits.failed(job.getId(), (RuntimeException) catchThrowable(() -> waits.advance(job.getId(), Instant.now())));
+        doCallRealMethod().when(inbox).append(anyString(), any(InboxMessage.class));
+        assertThat(waits.advance(job.getId(), Instant.now())).isTrue();
+        assertThat(tasksFor(id)).hasSize(1); assertThat(auditCount(id, "TIMER_ELAPSED")).isEqualTo(1);
     }
 
     @Test
