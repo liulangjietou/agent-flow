@@ -1815,7 +1815,7 @@ onUnmounted(() => { restoredDefinition.clear(); applicationSelection.clear(); un
           <form v-if="applicationSelection.definition || createdApplication" novalidate @submit.prevent="createAndSubmitApplication(true)">
             <fieldset :disabled="busy || writesBlocked || !!createdApplication">
 
-              <label>申请标题<input v-model="applicationTitle" maxlength="200" /></label><label>业务单号<input v-model="applicationBusinessNo" /></label>
+              <label>申请标题<input v-model="applicationTitle" maxlength="256" /></label><label>业务单号<input v-model="applicationBusinessNo" maxlength="128" /></label>
               <FormFields v-if="applicationFormSchema" v-model="applicationPayload" :schema="applicationFormSchema" :disabled="busy || writesBlocked || !!createdApplication" :errors="applicationFieldErrors" @update:model-value="applicationFieldErrors = {}" />
               <template v-else><label>申请金额<input v-model="applicationAmount" type="number" min="0" step="0.01" /></label><label>申请说明<textarea v-model="applicationDescription" rows="3" /></label></template>
             </fieldset>

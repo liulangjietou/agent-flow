@@ -43,6 +43,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -184,7 +185,7 @@ class InstanceControlIntegrationTest {
         assertThat(reminders.remind(task.getId(), original.toInstant().plusSeconds(1))).isFalse();
         mvc.perform(post("/api/v1/applications/" + id + "/withdraw").header("Authorization", token("alice"))
                 .contentType(MediaType.APPLICATION_JSON).content(json.write(Map.of("expectedVersion", 3, "comment", "暂停期间撤回"))))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSTANCE_PAUSED"));
         calendars.update(calendar.revise("后续日历", new CalendarRules("UTC", Map.of(DayOfWeek.WEDNESDAY,
                 List.of(new CalendarRules.Period("12:00", "13:00"))), List.of()), 1, "admin", Instant.now()), 1);
         setTime("2026-09-29T16:30:20.125Z");

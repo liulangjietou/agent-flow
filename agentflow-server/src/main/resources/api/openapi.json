@@ -61458,11 +61458,13 @@
         "properties": {
           "businessNo": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 128
           },
           "processKey": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 128
           },
           "definitionVersion": {
             "type": "integer",
@@ -61768,7 +61770,8 @@
             "anyOf": [
               {
                 "type": "string",
-                "description": "RETURN、REJECT、RESOLVE 要求非空意见。"
+                "description": "RETURN、REJECT、RESOLVE 要求非空意见。",
+                "maxLength": 2000
               },
               {
                 "type": "null"
@@ -61779,7 +61782,8 @@
             "anyOf": [
               {
                 "type": "string",
-                "description": "TRANSFER、DELEGATE 必须是接收人接口返回的其他账号。"
+                "description": "TRANSFER、DELEGATE 必须是接收人接口返回的其他账号。",
+                "maxLength": 128
               },
               {
                 "type": "null"

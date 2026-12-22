@@ -371,6 +371,20 @@ function historyQuery(query: object) {
   return params.size ? '?' + params.toString() : ''
 }
 
+/** 未单独配置文案的错误按状态给出中文处理建议；保留错误码，服务端故障附追踪号，便于管理员定位。@author owlzhangfq@gmail.com */
+function readableFailure(status: number, code: string, message: string, traceId?: string): string {
+  const trace = traceId && /^[\w-]{1,128}$/.test(traceId) ? `，追踪号 ${traceId}` : ''
+  if (status >= 500) return `${status === 503 ? '服务暂时不可用，请稍后重试' : '系统处理失败，操作结果请以刷新后的数据为准'}。如需协助，请向管理员提供错误码 ${code}${trace}。`
+  // 服务端已给出中文说明时直接采用。
+  if (/[\u4e00-\u9fff]/.test(message)) return message
+  const advice = status === 409 ? '数据或状态已经变化，请刷新后重试'
+    : status === 403 ? '当前账号没有执行此操作的权限'
+      : status === 404 ? '记录不存在或当前账号无权查看'
+        : status === 413 ? '提交内容过大，请精简后重试'
+          : code === 'INVALID_REQUEST' ? '提交内容未通过校验，请检查必填项和长度' : '填写内容或当前状态不符合要求，请核对后重试'
+  return `${advice}（${code}${trace}）。`
+}
+
 async function request<T>(path: string, init: RequestInit = {}, format: 'json' | 'xlsx' | 'binary' | 'zip' = 'json'): Promise<T> {
   const headers = new Headers(init.headers)
   if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
@@ -393,9 +407,17 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
     let message = `请求失败（${response.status}）`
     let code = 'HTTP_ERROR'
     let details: ApiError['details']
-    try { const body = await response.json() as { message?: string; code?: string; details?: ApiError['details'] }; message = body.message ?? message; code = body.code ?? code; details = body.details } catch { /* 已收到明确状态码，保留错误分类。 */ }
+    let traceId: string | undefined
+    try { const body = await response.json() as { message?: string; code?: string; details?: ApiError['details']; traceId?: string }; message = body.message ?? message; code = body.code ?? code; details = body.details; traceId = body.traceId } catch { /* 已收到明确状态码，保留错误分类。 */ }
     const messages: Record<string, string> = {
       NOT_FOUND: '记录不存在或当前账号无权查看，请刷新列表或返回原入口。',
+      BUSINESS_NO_EXISTS: '此业务单号已被使用，请更换单号后重试。',
+      DOMAIN_RULE_VIOLATION: '当前申请状态不支持此操作，请刷新后核对。',
+      INVALID_DEFINITION: '流程配置未通过校验，请按提示修改后重试。',
+      PROCESS_DEFINITION_NOT_FOUND: '流程版本不存在或尚未发布，请重新选择流程。',
+      DEFINITION_NOT_PUBLISHED: '此流程版本尚未发布，请重新选择流程。',
+      REQUEST_BODY_TOO_LARGE: '提交内容过大，请精简后重试。',
+      DEPENDENCY_UNAVAILABLE: '系统依赖的服务暂时不可用，请稍后重试。',
       ATTACHMENT_NOT_READY: '附件尚未上传完成，请恢复上传后再提交。',
       ATTACHMENT_TOO_LARGE: '文件超过当前部署的大小上限，请选择其他文件。',
       ATTACHMENT_QUOTA_EXCEEDED: '本申请累计上传已达到限制，请联系管理员核对存储配置。移除引用不会释放历史文件占用。',
@@ -498,7 +520,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
     if (authentication?.mode === 'OIDC' && (response.status === 401 || code === 'CSRF_INVALID') && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('agentflow:authentication-required'))
     }
-    throw { status: response.status, code, message: messages[code] ?? message, details } satisfies ApiError
+    throw { status: response.status, code, message: messages[code] ?? readableFailure(response.status, code, message, traceId), details } satisfies ApiError
   }
   try {
     if (format === 'zip') {

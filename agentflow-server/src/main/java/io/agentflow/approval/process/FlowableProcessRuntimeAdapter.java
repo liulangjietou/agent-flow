@@ -257,7 +257,6 @@ public class FlowableProcessRuntimeAdapter implements ProcessRuntimePort {
     @Transactional
     public String withdraw(WithdrawProcessCommand command) {
         List<ProcessInstance> instances = runtimeService.createProcessInstanceQuery()
-                .active()
                 .variableValueEquals("tenantId", command.tenantId())
                 .variableValueEquals("applicationId", command.applicationId().toString())
                 .variableValueEquals("roundNo", command.roundNo()).listPage(0, 2);
@@ -265,6 +264,8 @@ public class FlowableProcessRuntimeAdapter implements ProcessRuntimePort {
             throw new DomainException(ErrorCode.CONCURRENCY_CONFLICT, "The application round must have exactly one active process instance");
         }
         ProcessInstance instance = instances.get(0);
+        // 暂停不是并发冲突，刷新重试无法解决，需要明确提示申请人等待管理员恢复。
+        if (instance.isSuspended()) throw new DomainException(ErrorCode.INSTANCE_PAUSED, "The approval round is paused");
         requireTenantBinding(instance, command.tenantId());
         if (command.expectedProcessInstanceId() != null
                 && !command.expectedProcessInstanceId().equals(instance.getId())) {
