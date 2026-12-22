@@ -90,10 +90,16 @@ public final class DefinitionValidator {
                     catch (io.agentflow.common.DomainException invalid) { errors.add(invalid.code() + ":" + n.id()); }
                 }
             }
-            if (n.properties().containsKey(ApprovalPolicy.MODE_PROPERTY) || n.properties().containsKey(ApprovalPolicy.PERCENTAGE_PROPERTY)) {
+            if (n.properties().containsKey(ApprovalPolicy.MODE_PROPERTY) || n.properties().containsKey(ApprovalPolicy.PERCENTAGE_PROPERTY)
+                    || n.properties().containsKey(ApprovalPolicy.REJECTION_PROPERTY)) {
                 if (n.type() != NodeType.USER_TASK) errors.add("APPROVAL_MODE_REQUIRES_USER_TASK:" + n.id());
                 else {
-                    try { n.approvalPolicy(); }
+                    try {
+                        // 费用单据的批准证据要求每个已完成任务都是同意，不能混入反对票。
+                        if (n.approvalPolicy().rejection() == ApprovalPolicy.RejectionPolicy.VOTE && ExpenseFormContract.structured(formSchema)) {
+                            errors.add("APPROVAL_REJECTION_POLICY_EXPENSE_UNSUPPORTED:" + n.id());
+                        }
+                    }
                     catch (io.agentflow.common.DomainException invalid) { errors.add(invalid.code() + ":" + n.id()); }
                 }
             }

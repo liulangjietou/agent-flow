@@ -25,6 +25,7 @@ public class FlowableCountersignMembers {
     static final String MODE = "agentflowCountersignMode";
     static final String PERCENTAGE = "agentflowCountersignPercentage";
     static final String REQUIRED = "agentflowCountersignRequired";
+    static final String REJECTED = "agentflowCountersignRejected";
     private final TaskRecipientDirectory directory;
     private final FlowableOrganizationMembers organization;
     private final FlowableApprovalResponsibilities responsibilities;
@@ -57,10 +58,22 @@ public class FlowableCountersignMembers {
         return resolveMembers(execution, encodedRule, mode, percentage, excludeApplicant, encodedReferences, true);
     }
 
-    private List<String> resolveMembers(DelegateExecution execution, String encodedRule, String mode, Integer percentage,
-                                        boolean excludeApplicant, String encodedReferences, boolean expensePolicy) {
+    /** 按票统计驳回的节点在激活时登记反对票计数；没有该变量的节点任一人驳回即结束。 */
+    public List<String> countingRejections(DelegateExecution execution, List<String> members) {
+        DelegateExecution root = root(execution);
+        if (root.getVariableLocal(REJECTED) == null) root.setVariableLocal(REJECTED, 0);
+        return members;
+    }
+
+    private static DelegateExecution root(DelegateExecution execution) {
         DelegateExecution root = execution;
         while (!root.isMultiInstanceRoot() && root.getParent() != null) root = root.getParent();
+        return root;
+    }
+
+    private List<String> resolveMembers(DelegateExecution execution, String encodedRule, String mode, Integer percentage,
+                                        boolean excludeApplicant, String encodedReferences, boolean expensePolicy) {
+        DelegateExecution root = root(execution);
         String tenant = root.getTenantId();
         if (!root.isMultiInstanceRoot() || tenant == null || !tenant.equals(root.getVariable("tenantId"))) {
             throw new DomainException(ErrorCode.COUNTERSIGN_STATE_INVALID, "Countersign execution tenant or scope is invalid");

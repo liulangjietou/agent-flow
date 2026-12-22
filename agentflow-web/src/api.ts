@@ -63,6 +63,7 @@ import type { FormAssigneeOption } from './formAssignees'
 import type { ApiDocument } from './apiReference'
 import { PendingWrites, type WriteRequest } from './pendingWrites.js'
 import { validateTaskAssignmentReceipt } from './taskActions.js'
+import { validateTaskRoutingReceipt, type TaskAppendInput, type TaskReturnInput, type TaskRoutingReceipt } from './taskRouting.js'
 import { validateCountersignReceipt, type CountersignInput, type CountersignReceipt, type CountersignView } from './countersignMembership.js'
 import type { PaymentCallbackPage, PaymentCallbackDetail, PaymentCallbackView } from './paymentCallbacks'
 import { readEventDirectory, readEventVersions, readEventOption, readEventContract, readEventContractHistory, readEventInboxItem, readEventInboxPage, readEventInboxHistory, readEventWaits, validateEventMutation, type EventDirectory, type EventVersions, type EventOption, type EventContract, type EventContractHistory, type EventPublication, type EventAvailabilityInput, type EventInboxItem, type EventInboxPage, type EventInboxHistory, type EventRetryInput, type EventWaitView } from './events.js'
@@ -179,7 +180,7 @@ export interface SystemCheckReport {
 }
 export type TaskAction = 'CLAIM' | 'RELEASE' | 'TRANSFER' | 'DELEGATE' | 'RESOLVE' | 'RETURN' | 'REJECT' | 'APPROVE'
 /** 当前可操作的任务快照；动作由服务端按委派状态限制。@author owlzhangfq@gmail.com */
-export interface Task { taskId: string; taskName: string; assignee?: string; applicationId: string; createdAt: string; version: number; owner?: string; delegationState: 'NONE' | 'PENDING' | 'RESOLVED'; allowedActions: TaskAction[]; countersign?: { total: number; completed: number; mode?: 'ALL' | 'ANY' | 'PERCENT'; percentage?: number | null; required?: number }; dueAt?: string | null; canActDirectly?: boolean; proxyOptions?: ApprovalProxyOption[] }
+export interface Task { taskId: string; taskName: string; assignee?: string; applicationId: string; createdAt: string; version: number; owner?: string; delegationState: 'NONE' | 'PENDING' | 'RESOLVED'; allowedActions: TaskAction[]; countersign?: { total: number; completed: number; mode?: 'ALL' | 'ANY' | 'PERCENT'; percentage?: number | null; required?: number; rejected?: number | null }; dueAt?: string | null; canActDirectly?: boolean; proxyOptions?: ApprovalProxyOption[] }
 /** 本次任务的直接代理依据；是否仍有效由提交时重新核对。@author owlzhangfq@gmail.com */
 export interface ApprovalProxyOption {
   proxyId: string; revision: number; definitionId: string; principalId: string; principal: string; startsAt: string; endsAt: string
@@ -467,6 +468,8 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       NOTIFICATION_CONSENT_REVOKED: '当前收件资格或原通知偏好已失效，不能重试旧提醒。',
       NOTIFICATION_BINDING_UNAVAILABLE: '原收件绑定不可用或已经变更，不能把旧提醒改投新地址。',
       NOTIFICATION_DUPLICATE_ACK_REQUIRED: '接收方可能已经收到，请明确确认可能重复后再重试。',
+      TASK_RETURN_TARGET_UNAVAILABLE: '不能退回到所选节点，请刷新任务后重新选择。', TASK_ROUTING_UNSUPPORTED: '这类申请的审批步骤是固定的，不能退回节点或追加审批人。',
+      TASK_RELEASE_AFTER_APPROVAL: '上一位审批人已同意并指定由你继续审批，请直接作出决定或转交。', APPROVAL_REJECTION_POLICY_INVALID: '按票统计驳回只适用于“任一人通过”和“按比例会签”。',
       SELF_SERVICE_PROXY_DISABLED: '本系统未开放自助设置代理，请联系管理员。',
       START_SCOPE_DENIED: '你不在这个流程的可发起范围内，请联系流程管理员。', INVALID_START_SCOPE: '发起范围无效，请核对所选人员和调整说明。',
       URGE_TOO_FREQUENT: '刚刚已经提醒过处理人，请稍后再催办。', URGE_NO_RECIPIENTS: '当前没有可以提醒的其他处理人。',
@@ -661,6 +664,8 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
   validateEventMutation(result, operation.path, operation.body ?? '{}')
   const membership = /^\/tasks\/([^/?]+)\/countersign-changes$/.exec(operation.path)
   if (membership) validateCountersignReceipt(result as CountersignReceipt, decodeURIComponent(membership[1]!), JSON.parse(operation.body!) as CountersignInput)
+  const routing = /^\/tasks\/([^/?]+)\/(return-to-node|additional-approver)$/.exec(operation.path)
+  if (routing) validateTaskRoutingReceipt(result, decodeURIComponent(routing[1]!), routing[2] === 'return-to-node' ? 'RETURN_TO_NODE' : 'APPEND_APPROVER', JSON.parse(operation.body!))
   const timer = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/timers\/([^/?]+)\/retry$/.exec(operation.path)
   if (timer) validateTimerReceipt(result as TimerReceipt, decodeURIComponent(timer[1]!), Number(timer[2]), decodeURIComponent(timer[3]!), JSON.parse(operation.body!) as TimerRetryInput)
   const reassignment = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/runtime\/tasks\/([^/?]+)\/reassign$/.exec(operation.path)
@@ -1096,6 +1101,9 @@ export const api = {
   budgetNotificationTarget: (id: string, signal: AbortSignal) => request<BudgetNotificationTarget>(`/notifications/${encodeURIComponent(id)}/budget-target`, { signal, cache: 'no-store' }),
   voucherNotificationTarget: (id: string, signal: AbortSignal) => request<VoucherNotificationTarget>(`/notifications/${encodeURIComponent(id)}/voucher-target`, { signal, cache: 'no-store' }),
   taskRecipients: (taskId: string, signal: AbortSignal) => request<string[]>(`/tasks/${encodeURIComponent(taskId)}/recipients`, { signal }),
+  taskRouting: (taskId: string, signal: AbortSignal) => request<unknown>(`/tasks/${encodeURIComponent(taskId)}/routing`, { signal, cache: 'no-store' }),
+  returnTaskToNode: (taskId: string, body: TaskReturnInput) => write<TaskRoutingReceipt>(`/tasks/${encodeURIComponent(taskId)}/return-to-node`, 'POST', '退回到指定节点', body),
+  appendApprover: (taskId: string, body: TaskAppendInput) => write<TaskRoutingReceipt>(`/tasks/${encodeURIComponent(taskId)}/additional-approver`, 'POST', '同意并追加审批人', body),
   taskCountersignMembers: (taskId: string, signal: AbortSignal) => request<CountersignView>(`/tasks/${encodeURIComponent(taskId)}/countersign-members`, { signal, cache: 'no-store' }),
   changeCountersignMembers: (taskId: string, body: CountersignInput) => write<CountersignReceipt>(`/tasks/${encodeURIComponent(taskId)}/countersign-changes`, 'POST', body.action === 'ADD' ? '增加必要会签人' : '移除未决会签任务', body),
   taskAction: (taskId: string, body: TaskActionInput) => write<{ taskId: string; action: string; applicationStatus: string; version: number }>(`/tasks/${encodeURIComponent(taskId)}/actions`, 'POST', '处理审批任务', body),

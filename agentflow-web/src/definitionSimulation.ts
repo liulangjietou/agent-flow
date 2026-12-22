@@ -139,6 +139,7 @@ const ruleLabels: Record<string, string> = {
   APPROVAL_RESPONSIBILITY_REQUIRES_USER_TASK: '只有人工审批节点可以配置职责分离',
   APPROVAL_RESPONSIBILITY_REFERENCE_INVALID: '职责分离只能引用本流程的前序人工审批；请检查已删除、后续或并行同级步骤',
   APPROVAL_PERCENTAGE_REQUIRED: '按比例会签必须明确填写通过比例',
+  APPROVAL_REJECTION_POLICY_INVALID: '按票统计驳回只适用于任一人通过和按比例会签', APPROVAL_REJECTION_POLICY_EXPENSE_UNSUPPORTED: '费用流程不支持把驳回计为反对票',
   APPROVAL_PERCENTAGE_INVALID: '通过比例必须为 1 至 100 的整数',
   APPROVAL_PERCENTAGE_UNEXPECTED: '只有按比例会签可以配置通过比例，请清除其他方式残留的比例',
   DEADLINE_REQUIRES_USER_TASK: '只有人工审批节点可以配置期限',

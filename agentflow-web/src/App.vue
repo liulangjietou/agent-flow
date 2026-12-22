@@ -43,6 +43,7 @@ import NotificationInbox from './components/NotificationInbox.vue'
 import CopyRecord from './components/CopyRecord.vue'
 import DefinitionCopyRecipient from './components/DefinitionCopyRecipient.vue'
 import { isTaskNotification } from './notificationInbox'
+import type { TaskRoutingCommand } from './taskRouting'
 import { taskActionLabels } from './taskActions'
 import WorkspaceRecords from './components/WorkspaceRecords.vue'
 import ApplicationHistory from './components/ApplicationHistory.vue'
@@ -673,6 +674,21 @@ async function performMembershipChange(input: CountersignInput, view: Countersig
   // 详情读取遵守已有 busy 保护，必须等写入阶段结束，旧表单已在成功时清除。
   if (changed && scope === actorScope.value) await selectTask(task)
 }
+/** 办理后本人不再持有该任务，回到待办列表。 */
+async function performRouting(command: TaskRoutingCommand) {
+  const task = activeTask.value, scope = actorScope.value
+  if (!task || busy.value || writesBlocked.value || expenseTaskBusy.value || task.version !== command.input.expectedVersion) return
+  busy.value = true
+  try {
+    if (command.kind === 'return') await api.returnTaskToNode(task.taskId, command.input)
+    else await api.appendApprover(task.taskId, command.input)
+    if (scope !== actorScope.value) return
+    clearTaskSelection()
+    await refreshWorkspace()
+    notice.value = command.kind === 'return' ? `已退回到“${command.label}”，该节点及其后的节点需要重新办理。` : `你的同意已记录，等待 ${command.label} 继续审批。`
+  } catch (cause) { if (scope === actorScope.value) notice.value = errorMessage(cause) }
+  finally { busy.value = false }
+}
 /** 标记已读只更新消息；结果不确定时由原请求恢复入口处理。 */
 async function readNotification(message: InboxMessage) {
   if (busy.value || writesBlocked.value) return
@@ -1008,12 +1024,13 @@ function patchQuickNode(id: string, patch: Partial<GraphNode>) {
   }
 }
 /** 方式与比例作为一次编辑，切换方式不会遗留上一种策略的比例。 */
-function patchApprovalPolicy(id: string, mode: string, percentage: string | undefined) {
+function patchApprovalPolicy(id: string, mode: string, percentage: string | undefined, rejection: string | undefined) {
   if (editorLocked.value || !canManageDefinitions.value) return
   const node = nodes.value.find(node => node.id === id)
   if (node?.type !== 'USER_TASK') return
   node.approvalMode = mode
   node.approvalPercentage = percentage
+  node.rejectionPolicy = rejection
 }
 /** 两种设计视图共用原属性快照，明确清除规则时不影响其他节点配置。 */
 function patchResponsibilities(id: string, value: ApprovalResponsibilities) {
@@ -1701,7 +1718,7 @@ onUnmounted(() => { sessionKeeper.stop(); restoredDefinition.clear(); applicatio
                 </WorkspaceTabs>
                 <TaskDeadlineStatus :due-at="activeTask.dueAt" />
                 <p v-if="expenseTaskBusy" class="inline-error" role="status">费用操作尚未结束。请先保存或取消当前表单；结果待核对时请刷新费用状态。</p>
-                <TaskActions ref="taskActionsPanel" :key="actorScope + ':' + activeTask.taskId" :task="activeTask" :scope-key="actorScope" :locked="busy || writesBlocked || expenseTaskBusy || !activeApplication || !!detailError" @execute="performAction" @membership="performMembershipChange" @refresh="expenseTaskChanged" />
+                <TaskActions ref="taskActionsPanel" :key="actorScope + ':' + activeTask.taskId" :task="activeTask" :scope-key="actorScope" :locked="busy || writesBlocked || expenseTaskBusy || !activeApplication || !!detailError" @execute="performAction" @membership="performMembershipChange" @routing="performRouting" @refresh="expenseTaskChanged" />
               </div>
               <div v-else class="empty-detail"><div class="empty-icon"><WorkspaceIcon name="inbox" /></div><h3>{{ detailLoading ? '正在读取待办…' : '选择一项待办' }}</h3><p>{{ detailLoading ? '正在核对当前处理权限与申请版本。' : '查看真实申请内容，完成批准、退回或转交。' }}</p></div>
             </div>
@@ -1775,7 +1792,7 @@ onUnmounted(() => { sessionKeeper.stop(); restoredDefinition.clear(); applicatio
               <p class="canvas-hint" role="status">{{ routedEdges.some(route => route.obstructed) ? '部分节点或连线重叠，可手动调整节点或使用自动布局。' : canvasMessage }}</p>
             </div>
             <aside class="inspector"><fieldset :disabled="editorLocked || !canManageDefinitions">
-              <template v-if="selectedNode"><div class="inspector-head"><div><p class="eyebrow">NODE PROPERTY</p><h3>{{ selectedNode.name }}</h3></div></div><label>节点名称<input v-model="selectedNode.name" @focus="remember" /></label><label>节点类型<input :value="selectedNode.type" disabled /></label><DefinitionAssignee v-if="selectedNode.type === 'USER_TASK'" :key="selectedNode.id" v-model="selectedNode.assigneeRule" :form-schema="definitionFormSchema" :approval-mode="selectedNode.approvalMode" :approval-percentage="selectedNode.approvalPercentage" @policy="(mode, percentage) => patchApprovalPolicy(selectedNode!.id, mode, percentage)" :scope-key="canManageDefinitions ? draftScope : ''" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" />
+              <template v-if="selectedNode"><div class="inspector-head"><div><p class="eyebrow">NODE PROPERTY</p><h3>{{ selectedNode.name }}</h3></div></div><label>节点名称<input v-model="selectedNode.name" @focus="remember" /></label><label>节点类型<input :value="selectedNode.type" disabled /></label><DefinitionAssignee v-if="selectedNode.type === 'USER_TASK'" :key="selectedNode.id" v-model="selectedNode.assigneeRule" :form-schema="definitionFormSchema" :approval-mode="selectedNode.approvalMode" :approval-percentage="selectedNode.approvalPercentage" :rejection-policy="selectedNode.rejectionPolicy" @policy="(mode, percentage, rejection) => patchApprovalPolicy(selectedNode!.id, mode, percentage, rejection)" :scope-key="canManageDefinitions ? draftScope : ''" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" />
                 <DefinitionSubprocess v-if="selectedNode.type === 'SUB_PROCESS'" :key="selectedNode.id" :node-id="selectedNode.id" :form-schema="definitionFormSchema" :model-value="selectedNode.subprocess ?? { inputs: {} }" :scope-key="canManageDefinitions ? draftScope : ''" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" @update:model-value="patchSubprocess(selectedNode.id, $event)" />
                 <DefinitionServiceTask v-if="selectedNode.type === 'SERVICE_TASK'" :key="selectedNode.id" :node-id="selectedNode.id" :form-schema="definitionFormSchema" :model-value="selectedNode.serviceTask ?? { inputs: {} }" :scope-key="canManageDefinitions ? draftScope : ''" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" @update:model-value="patchServiceTask(selectedNode.id, $event)" />
                 <DefinitionEventWait v-if="selectedNode.type === 'EVENT_WAIT'" :key="selectedNode.id" :model-value="{ key: selectedNode.eventContractKey, version: selectedNode.eventContractVersion }" :scope-key="actorScope" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" @update:model-value="patchEventContract(selectedNode.id, $event)" />
