@@ -74,6 +74,8 @@ public class LocalOrganizationDirectory
         if (!repository.initialized(tenantId)) return demo.members(tenantId, users, roles);
         var selected = new HashSet<String>();
         for (String role : roles) selected.addAll(roleMembers(tenantId, role));
+        // 组织启用前发布的流程仍引用身份源角色，成员继续来自原身份源，再按下方的人员启停和审批资格过滤。
+        selected.addAll(legacyRoleMembers(tenantId, roles));
         // 指派和已冻结候选人仍按当前人员启停及审批资格过滤，不用新任职覆盖旧责任。
         selected.addAll(users);
         return approvers(tenantId).stream().filter(selected::contains).toList();
@@ -160,7 +162,19 @@ public class LocalOrganizationDirectory
             return rule.startsWith("user:") ? demo.members(tenantId, Set.of(rule.substring(5)), Set.of())
                     : demo.members(tenantId, Set.of(), Set.of(rule.substring(5)));
         }
-        return rule.startsWith("role:") ? roleMembers(tenantId, rule.substring(5), false) : List.of();
+        // 旧抄送规则按人员或身份源角色书写，组织启用后仍须是在用人员才能收到。
+        if (rule.startsWith("user:")) {
+            String subject = rule.substring("user:".length());
+            return activeRecipient(tenantId, subject) ? List.of(subject) : List.of();
+        }
+        String role = rule.substring("role:".length());
+        if (isLocalRule(rule)) return roleMembers(tenantId, role, false);
+        return legacyRoleMembers(tenantId, Set.of(role)).stream().filter(subject -> activeRecipient(tenantId, subject)).toList();
+    }
+
+    private List<String> legacyRoleMembers(String tenantId, Set<String> roles) {
+        var legacy = roles.stream().filter(role -> !isLocalRule("role:" + role)).collect(java.util.stream.Collectors.toSet());
+        return legacy.isEmpty() ? List.of() : demo.members(tenantId, Set.of(), legacy);
     }
 
     private List<Option> options(String tenantId, boolean approvalRequired) {
