@@ -78,7 +78,7 @@ test('组织选择组件只添加当前名单，阻止重复、旧账号迟到�
     pending[1].resolve([person]); await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(panel.state.query.options, []); assert.equal(panel.state.opened, false)
     panel.state.open(); pending[2].resolve([{ ...person, id: 'person-b' }]); await new Promise(resolve => setImmediate(resolve))
-    panel.props.existing = Array.from({ length: 50 }, (_, i) => ({ value: String(i), label: String(i) }))
+    panel.props.existing = Array.from({ length: 500 }, (_, i) => ({ value: String(i), label: String(i) }))
     panel.state.add(event('person-b')); assert.equal(panel.events.length, 1)
     panel.props.existing = []; panel.props.disabled = true
     panel.state.add(event('person-b')); assert.equal(panel.events.length, 1)

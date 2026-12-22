@@ -34,8 +34,7 @@ public final class DefinitionSimulator {
         List<String> errors = new DefinitionValidator().validate(graph, formSchema);
         if (!errors.isEmpty()) throw new DefinitionValidationException(errors);
         if (formSchema != null) {
-            formSchema.validateSubmission(context.values());
-            context = new EvaluationContext(context.values(), formSchema.fieldTypes());
+            context = new EvaluationContext(formSchema.validateSubmission(context.values()), formSchema.fieldTypes());
         }
         var splitPolicy = ExpenseSplitRiskPolicy.from(graph);
         var splitContext = splitContext(context, splitPolicy, splitRoutingAmount);

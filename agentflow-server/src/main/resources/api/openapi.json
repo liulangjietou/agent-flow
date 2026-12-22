@@ -14684,6 +14684,237 @@
         ]
       }
     },
+    "/api/v1/organization/choices": {
+      "get": {
+        "operationId": "searchOrganizationChoices",
+        "tags": [
+          "本地组织"
+        ],
+        "summary": "查找可填写的人员或部门",
+        "description": "供表单中的人员、部门字段使用，只返回名称，不返回登录账号。每次最多 20 条，用名称缩小范围。",
+        "x-access": "当前租户已登录用户",
+        "x-idempotency": false,
+        "responses": {
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域规则、表单、流程图或状态校验不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrganizationChoice"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "description": "对象类型",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PERSON",
+                "DEPARTMENT"
+              ]
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "description": "名称包含",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/organization/choices/names": {
+      "get": {
+        "operationId": "organizationChoiceNames",
+        "tags": [
+          "本地组织"
+        ],
+        "summary": "读取人员或部门名称",
+        "description": "回显已保存的标识，已停用的对象也返回；不存在或属于其他租户的标识不返回。",
+        "x-access": "当前租户已登录用户",
+        "x-idempotency": false,
+        "responses": {
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域规则、表单、流程图或状态校验不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrganizationChoice"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "description": "对象类型",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PERSON",
+                "DEPARTMENT"
+              ]
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "description": "逗号分隔的标识，最多 100 个",
+            "schema": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "style": "form",
+            "explode": false
+          }
+        ]
+      }
+    },
     "/api/v1/organization/appointments/{id}/supervisor": {
       "put": {
         "operationId": "setOrganizationSupervisor",
@@ -61846,7 +62077,10 @@
               "SELECT",
               "BOOLEAN",
               "TABLE",
-              "ATTACHMENT"
+              "ATTACHMENT",
+              "MULTI_SELECT",
+              "PERSON",
+              "DEPARTMENT"
             ]
           },
           "required": {
@@ -61904,7 +62138,8 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/FormOption"
-                }
+                },
+                "maxItems": 500
               },
               {
                 "type": "null"
@@ -61960,10 +62195,30 @@
               ]
             },
             "description": "节点标识到只读可见性，须引用当前图中的人工审批节点。并行冲突时取更严格权限。"
+          },
+          "calculation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FieldCalculation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅用于格式版本 3 的 NUMBER 字段。结果由服务端计算，客户端提交的值会被替换。"
+          },
+          "visibleWhen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 4000,
+            "description": "第 2 版条件语法，只能引用排在前面的字段。条件不满足时字段不适用：不要求填写，已有内容在保存时清除。明细列不支持。"
           }
         },
         "additionalProperties": false,
-        "description": "类型和约束须匹配。NUMBER 最多 38 位有效数字、18 位小数；SELECT 需 1—50 个不重复选项；文本长度按 Unicode 码点计。 TABLE 仅限格式版本 2；列为 1—20 个基础字段，行数默认 50、最多 100；整份填写最多 2000 个明细单元格。明细仅支持 EXISTS/NOT_EXISTS 条件。 ATTACHMENT 保存最多 10 个不重复的规范 UUID 字符串；提交须全部完成上传。只支持 EXISTS / NOT_EXISTS 路由条件。",
+        "description": "类型和约束须匹配。NUMBER 最多 38 位有效数字、18 位小数；SELECT 和 MULTI_SELECT 需 1—500 个不重复选项；文本长度按 Unicode 码点计。 TABLE 需要格式版本 2 以上；列为 1—20 个基础字段，行数默认 50、最多 100；整份填写最多 2000 个明细单元格。明细仅支持 EXISTS/NOT_EXISTS 条件。 ATTACHMENT 保存最多 10 个不重复的规范 UUID 字符串；提交须全部完成上传。只支持 EXISTS / NOT_EXISTS 路由条件。 MULTI_SELECT 保存不重复的选项值数组；PERSON、DEPARTMENT 保存组织目录标识，提交时须在用。三者以及 visibleWhen、calculation 需要格式版本 3。",
         "required": [
           "key",
           "label",
@@ -62009,12 +62264,13 @@
             "type": "integer",
             "enum": [
               1,
-              2
+              2,
+              3
             ]
           },
           "fields": {
             "type": "array",
-            "maxItems": 50,
+            "maxItems": 100,
             "items": {
               "$ref": "#/components/schemas/FormField"
             }
@@ -65806,7 +66062,10 @@
               "DATE",
               "SELECT",
               "BOOLEAN",
-              "ATTACHMENT"
+              "ATTACHMENT",
+              "MULTI_SELECT",
+              "PERSON",
+              "DEPARTMENT"
             ]
           },
           "required": {
@@ -65864,7 +66123,8 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/FormOption"
-                }
+                },
+                "maxItems": 500
               },
               {
                 "type": "null"
@@ -65893,10 +66153,21 @@
               ]
             },
             "description": "节点标识到只读可见性，须引用当前图中的人工审批节点。并行冲突时取更严格权限。"
+          },
+          "calculation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FieldCalculation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅用于格式版本 3 的 NUMBER 字段。结果由服务端计算，客户端提交的值会被替换。"
           }
         },
         "additionalProperties": false,
-        "description": "明细中的基础列，不允许嵌套明细。 ATTACHMENT 保存最多 10 个不重复的规范 UUID 字符串；提交须全部完成上传。只支持 EXISTS / NOT_EXISTS 路由条件。",
+        "description": "明细中的基础列，不允许嵌套明细。 ATTACHMENT 保存最多 10 个不重复的规范 UUID 字符串；提交须全部完成上传。只支持 EXISTS / NOT_EXISTS 路由条件。 MULTI_SELECT 保存不重复的选项值数组；PERSON、DEPARTMENT 保存组织目录标识，提交时须在用。三者以及 visibleWhen、calculation 需要格式版本 3。",
         "required": [
           "key",
           "label",
@@ -102985,6 +103256,82 @@
           },
           "auditEventId": {
             "type": "string"
+          }
+        }
+      },
+      "FieldCalculation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operation",
+          "operands"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "SUM",
+              "SUBTRACT",
+              "MULTIPLY",
+              "DAYS"
+            ],
+            "description": "SUM 忽略未填写项；SUBTRACT 用第一项减其余各项；DAYS 计算两个日期之间的自然日，起止两天都计入。除 SUM 外缺任一项即无结果。"
+          },
+          "operands": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "排在前面的字段标识；SUM 可用“明细.列”合计明细列。来源字段受限时，结果字段必须标为敏感。"
+          },
+          "scale": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 18,
+            "description": "保留小数位数，四舍五入；缺省不舍入。"
+          }
+        }
+      },
+      "OrganizationChoice": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "detail",
+          "active"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "PERSON",
+              "DEPARTMENT"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "用于区分重名：人员为任一在职部门，部门为所属法人。"
+          },
+          "active": {
+            "type": "boolean"
           }
         }
       }

@@ -1,5 +1,6 @@
 import { parseConditionExpression } from './conditionSyntax.js'
 import { validDecimal } from './formSchema.js'
+import { presenceOnlyTypes } from './formRules.js'
 import type { FormField } from './formSchema'
 /** 可视化条件只表达同一连接符的比较列表，复杂表达式原文保留。@author owlzhangfq@gmail.com */
 export interface ConditionRows { join: 'AND' | 'OR'; rows: ConditionRow[] }
@@ -12,8 +13,9 @@ export const conditionOperators = [
 ]
 /** 文本、选项和布尔仅开放其真实支持的运算。 */
 export function operatorsFor(field?: FormField, version = 1) {
-  const result = conditionOperators.filter(operator => (field?.type === 'TABLE' || field?.type === 'ATTACHMENT') ? ['EXISTS', 'NOT_EXISTS'].includes(operator.value) : ['NUMBER', 'DATE'].includes(field?.type ?? '') || ['==', '!=', 'EXISTS', 'NOT_EXISTS'].includes(operator.value))
-  return version === 2 && field?.type === 'SELECT' ? [...result, { value: 'IN', label: '属于（多选）' }] : result
+  const result = conditionOperators.filter(operator => presenceOnlyTypes.includes(field?.type ?? '') ? ['EXISTS', 'NOT_EXISTS'].includes(operator.value) : ['NUMBER', 'DATE'].includes(field?.type ?? '') || ['==', '!=', 'EXISTS', 'NOT_EXISTS'].includes(operator.value))
+  return version === 2 && field?.type === 'SELECT' ? [...result, { value: 'IN', label: '属于（多选）' }]
+    : version === 2 && field?.type === 'MULTI_SELECT' ? [...result, { value: 'IN', label: '包含任一' }] : result
 }
 /** 仅识别可无歧义回显的平面语法；不能识别时绝不重写原条件。 */
 export function parseConditionRows(source: string, fields: FormField[], version = 1): ConditionRows | null {
@@ -66,13 +68,13 @@ export function serializeConditionRows(value: ConditionRows, fields: FormField[]
   return value.rows.map(row => {
     if (!safeConditionLiteral(row.value, version)) throw new Error('此值包含条件语法不支持的字符，已保留原条件。')
     const field = fields.find(field => field.key === row.field)
-    if ((field?.type === 'TABLE' || field?.type === 'ATTACHMENT') && !['EXISTS', 'NOT_EXISTS'].includes(row.operator)) throw new Error('明细和附件仅支持已填写或未填写判断。')
+    if (presenceOnlyTypes.includes(field?.type ?? '') && !['EXISTS', 'NOT_EXISTS'].includes(row.operator) && !(field?.type === 'MULTI_SELECT' && row.operator === 'IN')) throw new Error('明细、附件、多选和组织字段仅支持已填写或未填写判断。')
     const prefix = row.field + ' ' + row.operator
     if (['EXISTS', 'NOT_EXISTS'].includes(row.operator)) return prefix
     if (row.operator === 'IN') {
-      if (version !== 2 || field?.type !== 'SELECT') throw new Error('属于判断只支持新版条件中的单选字段。')
+      if (version !== 2 || !['SELECT', 'MULTI_SELECT'].includes(field?.type ?? '')) throw new Error('此判断只支持新版条件中的单选和多选字段。')
       const selected = row.values ?? []
-      if (selected.length > 50 || selected.some(item => !safeConditionLiteral(item, 2) || !field.options?.some(option => option.value === item))) throw new Error('请选择字段中的有效选项。')
+      if (selected.length > 50 || selected.some(item => !safeConditionLiteral(item, 2) || !field?.options?.some(option => option.value === item))) throw new Error('请选择字段中的有效选项。')
       return prefix + ' [' + selected.map(item => JSON.stringify(item)).join(', ') + ']'
     }
     if (version === 2) return prefix + ' ' + JSON.stringify(row.value)

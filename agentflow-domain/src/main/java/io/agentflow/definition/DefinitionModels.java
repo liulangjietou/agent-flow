@@ -286,7 +286,7 @@ public final class DefinitionModels {
                     case NUMBER -> FormSchema.decimal(raw.toString()).compareTo(FormSchema.decimal(literal));
                     case BOOLEAN -> Boolean.compare((Boolean) raw, Boolean.parseBoolean(literal));
                     case DATE, TEXT, TEXTAREA, SELECT -> raw.toString().compareTo(literal);
-                    case TABLE, ATTACHMENT -> throw new DomainException(ErrorCode.INVALID_CONDITION, "Structured fields only support presence conditions");
+                    case TABLE, ATTACHMENT, MULTI_SELECT, PERSON, DEPARTMENT -> throw new DomainException(ErrorCode.INVALID_CONDITION, "Structured fields only support presence conditions");
                 };
             } else {
                 try { cmp = new BigDecimal(raw.toString()).compareTo(new BigDecimal(literal)); }
@@ -312,17 +312,19 @@ public final class DefinitionModels {
         public boolean evaluate(EvaluationContext context) { return !term.evaluate(context); }
     }
     /**
-     * 枚举集合判断，仅支持表单单选字段的字面量选项。
+     * 枚举集合判断；单选要求取值在集合内，多选只要有一项在集合内即成立。
      * @author owlzhangfq@gmail.com
      */
     public record Membership(String field, List<String> literals) implements ConditionAst {
         public Membership { literals = List.copyOf(literals); }
         /** 未填写不属于任何集合；值按枚举原文精确匹配。 */
         public boolean evaluate(EvaluationContext context) {
-            if (context.fieldTypes() == null || !"SELECT".equals(context.fieldTypes().get(field))) {
+            String type = context.fieldTypes() == null ? null : context.fieldTypes().get(field);
+            if (!"SELECT".equals(type) && !"MULTI_SELECT".equals(type)) {
                 throw new DomainException(ErrorCode.INVALID_CONDITION, "Membership requires a declared select field");
             }
             Object value = context.value(field);
+            if ("MULTI_SELECT".equals(type)) return value instanceof List<?> selected && selected.stream().anyMatch(literals::contains);
             return !FormSchema.empty(value, FormSchema.FieldType.SELECT) && literals.contains(value.toString());
         }
     }

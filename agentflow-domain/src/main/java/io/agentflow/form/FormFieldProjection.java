@@ -27,7 +27,9 @@ public record FormFieldProjection(FormSchema schema, Map<String, Object> payload
             if (field.visibility(nodes) == FieldVisibility.MASKED) values.put(field.key(), MASKED_VALUE);
             else if (payload.containsKey(field.key())) values.put(field.key(), value(field, payload.get(field.key()), nodes));
         }
-        return new FormFieldProjection(new FormSchema(schema.schemaVersion(), fields), java.util.Collections.unmodifiableMap(values), restricted);
+        // 规则引用的字段可能已被移除；受限副本只用于展示，内容在保存时已经计算完成。
+        var shown = restricted ? fields.stream().map(FormSchema.Field::withoutRules).toList() : fields;
+        return new FormFieldProjection(new FormSchema(schema.schemaVersion(), shown), java.util.Collections.unmodifiableMap(values), restricted);
     }
 
     private static FormSchema.Field field(FormSchema.Field field, Set<String> nodes) {

@@ -35,11 +35,19 @@ public record FormAssigneePolicy(String fieldKey, Relation relation) {
     /** 保存规范规则，不把字段值拼进引擎表达式。 */
     public String rule() { return PREFIX + fieldKey + ":" + relation.name(); }
 
-    /** 缺失、可选或非单选字段不能决定审批责任；组织对象类型由发布应用服务核对。 */
+    /** 缺失、可选、带显示条件或类型不符的字段不能决定审批责任；单选选项的组织类型由发布应用服务核对。 */
     public FormSchema.Field field(FormSchema schema) {
         var field = schema == null ? null : schema.fields().stream().filter(value -> value.key().equals(fieldKey)).findFirst().orElse(null);
-        if (field == null || field.type() != FormSchema.FieldType.SELECT || !field.required()) {
-            throw new DomainException(ErrorCode.FORM_ASSIGNEE_FIELD_REQUIRED, "Form assignee requires a required top-level select field");
+        if (field == null || field.type() != FormSchema.FieldType.SELECT && !field.type().organization()
+                || !field.required() || field.visibleWhen() != null) {
+            throw new DomainException(ErrorCode.FORM_ASSIGNEE_FIELD_REQUIRED, "Form assignee requires a required top-level select or organization field");
+        }
+        if (field.type().organization()) {
+            // 人员和部门字段没有固定选项，提交时再按所选对象解析审批人。
+            if (!field.type().name().equals(relation.sourceKind().name())) {
+                throw new DomainException(ErrorCode.FORM_ASSIGNEE_OPTION_INVALID, "Form assignee relation must match the organization field type");
+            }
+            return field;
         }
         if (field.options().stream().anyMatch(option -> !UUID_VALUE.matcher(option.value()).matches())) {
             throw new DomainException(ErrorCode.FORM_ASSIGNEE_OPTION_INVALID, "Form assignee options must contain canonical organization identifiers");
@@ -47,8 +55,11 @@ public record FormAssigneePolicy(String fieldKey, Relation relation) {
         return field;
     }
 
-    /** 返回已声明的对象标识，发布检查全部选项而非仅检查当前测试值。 */
-    public List<UUID> references(FormSchema schema) { return field(schema).options().stream().map(option -> UUID.fromString(option.value())).toList(); }
+    /** 返回已声明的对象标识，发布检查全部选项而非仅检查当前测试值；组织字段没有预设对象。 */
+    public List<UUID> references(FormSchema schema) {
+        var options = field(schema).options();
+        return options == null ? List.of() : options.stream().map(option -> UUID.fromString(option.value())).toList();
+    }
 
     private static DomainException invalidRule() { return new DomainException(ErrorCode.FORM_ASSIGNEE_RULE_INVALID, "Form assignee rule must name a field and a supported organization relation"); }
 

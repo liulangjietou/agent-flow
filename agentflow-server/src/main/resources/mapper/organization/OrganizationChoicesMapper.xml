@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.agentflow.organization.mapper.OrganizationChoicesMapper">
+    <sql id="person">
+        SELECT p.id,p.display_name AS label,p.active,
+            (SELECT MIN(d.name) FROM organization_appointment a JOIN organization_unit d ON d.tenant_id=a.tenant_id AND d.id=a.department_id AND d.active=TRUE
+                WHERE a.tenant_id=p.tenant_id AND a.person_id=p.id AND a.active=TRUE) AS detail
+        FROM organization_person p
+    </sql>
+    <sql id="department">
+        SELECT u.id,u.name AS label,CASE WHEN u.active=TRUE AND l.active=TRUE THEN TRUE ELSE FALSE END AS active,l.name AS detail
+        FROM organization_unit u JOIN organization_unit l ON l.tenant_id=u.tenant_id AND l.id=u.legal_entity_id
+    </sql>
+
+    <select id="people" resultType="io.agentflow.mybatis.SqlRow">
+        <include refid="person"/> WHERE p.tenant_id=#{tenantId} AND p.active=TRUE AND LOWER(p.display_name) LIKE #{pattern} ESCAPE '!'
+        ORDER BY p.display_name,p.id LIMIT #{limit}
+    </select>
+
+    <select id="departments" resultType="io.agentflow.mybatis.SqlRow">
+        <include refid="department"/> WHERE u.tenant_id=#{tenantId} AND u.kind='DEPARTMENT' AND u.active=TRUE AND l.active=TRUE
+        AND LOWER(u.name) LIKE #{pattern} ESCAPE '!' ORDER BY u.name,u.id LIMIT #{limit}
+    </select>
+
+    <select id="peopleByIds" resultType="io.agentflow.mybatis.SqlRow">
+        <include refid="person"/> WHERE p.tenant_id=#{tenantId} AND p.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
+    <select id="departmentsByIds" resultType="io.agentflow.mybatis.SqlRow">
+        <include refid="department"/> WHERE u.tenant_id=#{tenantId} AND u.kind='DEPARTMENT' AND u.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+</mapper>

@@ -241,6 +241,62 @@ class FormAssigneeIntegrationTest {
         assertThat(read(path, foreign, 200)).isEmpty();
     }
 
+    @Test
+    void applicantChoosesAnyActivePersonAndTheServerOwnsCalculatedAndHiddenValues() throws Exception {
+        var fields = List.of(
+                new FormSchema.Field("responsible", "审批人", FormSchema.FieldType.PERSON, true, null, null, null, null, null),
+                new FormSchema.Field("from", "开始", FormSchema.FieldType.DATE, true, null, null, null, null, null),
+                new FormSchema.Field("to", "结束", FormSchema.FieldType.DATE, true, null, null, null, null, null),
+                new FormSchema.Field("days", "天数", FormSchema.FieldType.NUMBER, true, null, null, "1", null, null, null, null, null, null, null,
+                        new io.agentflow.form.FieldCalculation(io.agentflow.form.FieldCalculation.Operation.DAYS, List.of("from", "to"), null)),
+                new FormSchema.Field("handover", "交接部门", FormSchema.FieldType.DEPARTMENT, true, null, null, null, null, null, null, null, null, null, "days > \"3\"", null));
+        var definition = publish(graph("PERSON", "SINGLE", false, Map.of()), new FormSchema(3, fields));
+        assertThat(definition.formSchema().fields().get(4).visibleWhen()).isEqualTo("days > \"3\"");
+        var payload = Map.of("responsible", second.id().toString(), "from", "2028-02-28", "to", "2028-03-01", "days", "99", "handover", department.id().toString());
+        var created = postBody("/applications", applicantToken, Map.of("businessNo", UUID.randomUUID().toString(), "title", "请假", "processKey", definition.key(),
+                "definitionVersion", definition.version(), "payload", payload), 201);
+        assertThat(created.path("payload").path("days").asText()).isEqualTo("3");
+        assertThat(created.path("payload").has("handover")).as("三天以内不需要交接").isFalse();
+        String id = created.path("id").asText();
+        postBody("/applications/" + id + "/submit", applicantToken, Map.of("expectedVersion", 1), 200);
+        assertThat(candidates(pending(id).get(0))).containsExactly(second.subject());
+        action(id, pending(id).get(0), secondToken, "APPROVE", 200);
+        assertThat(read("/applications/" + id, applicantToken, 200).path("status").asText()).isEqualTo("APPROVED");
+    }
+
+    @Test
+    void departedPeopleCanStayInADraftButCannotBeSubmitted() throws Exception {
+        var note = new FormSchema.Field("witness", "见证人", FormSchema.FieldType.PERSON, false, null, null, null, null, null);
+        var rows = new FormSchema.Field("rows", "明细", FormSchema.FieldType.TABLE, false, null, null, null, null, null, List.of(note), null);
+        var definition = publish(graph("PERSON", "SINGLE", false, Map.of()), new FormSchema(3, List.of(
+                new FormSchema.Field("responsible", "审批人", FormSchema.FieldType.PERSON, true, null, null, null, null, null), note, rows)));
+        organization.updatePerson(admin, gate.id(), gate.displayName(), false, true, gate.revision());
+        var foreign = UUID.randomUUID().toString();
+        String id = postBody("/applications", applicantToken, Map.of("businessNo", UUID.randomUUID().toString(), "title", "见证", "processKey", definition.key(),
+                "definitionVersion", definition.version(), "payload", Map.of("responsible", first.id().toString(), "witness", gate.id().toString(),
+                        "rows", List.of(Map.of("witness", first.id().toString()), Map.of("witness", foreign)))), 201).path("id").asText();
+        var rejected = postBody("/applications/" + id + "/submit", applicantToken, Map.of("expectedVersion", 1), 422);
+        assertThat(rejected.toString()).contains("\"witness\":\"REFERENCE_UNAVAILABLE\"", "\"rows[1].witness\":\"REFERENCE_UNAVAILABLE\"").doesNotContain("rows[0]", "responsible");
+        assertThat(pending(id)).isEmpty();
+    }
+
+    @Test
+    void choicesExposeNamesOfTheOwnTenantOnly() throws Exception {
+        var found = read("/organization/choices?kind=PERSON&name=" + "负责人", applicantToken, 200);
+        assertThat(found).extracting(item -> item.path("label").asText()).containsExactlyInAnyOrder("原负责人", "新负责人");
+        assertThat(found.get(0).path("detail").asText()).isEqualTo("选定部门");
+        assertThat(found.toString()).doesNotContain("issuer:");
+        assertThat(read("/organization/choices?kind=PERSON&name=%25", applicantToken, 200)).isEmpty();
+        assertThat(read("/organization/choices?kind=DEPARTMENT", applicantToken, 200)).hasSize(1);
+        organization.updatePerson(admin, gate.id(), gate.displayName(), false, true, gate.revision());
+        assertThat(read("/organization/choices?kind=PERSON&name=前置", applicantToken, 200)).isEmpty();
+        var names = read("/organization/choices/names?kind=PERSON&ids=" + gate.id() + "," + UUID.randomUUID(), applicantToken, 200);
+        assertThat(names).hasSize(1);
+        assertThat(names.get(0).path("active").asBoolean()).isFalse();
+        setup();
+        assertThat(read("/organization/choices/names?kind=PERSON&ids=" + names.get(0).path("id").asText(), applicantToken, 200)).as("其他租户").isEmpty();
+    }
+
     private DefinitionDraft publish(Graph graph, FormSchema schema) {
         var draft = definitions.create(admin.tenantId(), "field-" + UUID.randomUUID(), "表单选人", graph, schema);
         return definitions.publish(admin, draft.id(), draft.revision(), "验证本轮选人");

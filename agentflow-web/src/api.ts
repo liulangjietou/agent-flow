@@ -1128,6 +1128,8 @@ export const api = {
   urgeApplication: (id: string, body: { comment?: string }) => write<UrgeReceipt>(`/applications/${encodeURIComponent(id)}/urge`, 'POST', '催办审批', body),
   cancelApplication: (id: string, body: { expectedVersion: number; comment?: string }) => write<Application>(`/applications/${encodeURIComponent(id)}/cancel`, 'POST', '作废申请', body),
   definitionAssignees: (signal: AbortSignal) => request<AssigneeOption[]>('/process-definitions/assignee-options', { signal }),
+  organizationChoices: (kind: string, name: string, signal: AbortSignal) => request<unknown>(`/organization/choices?kind=${kind}&name=${encodeURIComponent(name)}`, { signal, cache: 'no-store' }),
+  organizationChoiceNames: (kind: string, ids: string[]) => request<unknown>(`/organization/choices/names?kind=${kind}&ids=${ids.join(',')}`, { cache: 'no-store' }),
   formAssigneeOptions: (signal: AbortSignal) => request<FormAssigneeOption[]>('/process-definitions/form-assignee-options', { signal, cache: 'no-store' }),
   searchDefinitions: (filters: DefinitionCatalogFilters, signal: AbortSignal) => request<DefinitionCatalogPage>('/process-definitions/search?' + new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== undefined && value !== '').map(([key, value]) => [key, String(value)])), { signal }),
   getDefinition: (id: string, signal?: AbortSignal) => request<Definition>(`/process-definitions/${encodeURIComponent(id)}`, { signal }),

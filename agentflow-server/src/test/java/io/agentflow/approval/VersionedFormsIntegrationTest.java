@@ -268,7 +268,11 @@ class VersionedFormsIntegrationTest {
     @Test
     void refusesJsonCoercionAndMalformedSchemasWithStableErrors() throws Exception {
         List<Object> schemas = List.of(
-                Map.of("schemaVersion", 3, "fields", List.of()),
+                Map.of("schemaVersion", 4, "fields", List.of()),
+                Map.of("schemaVersion", 2, "fields", List.of(field("owner", "人员", "PERSON", true))),
+                Map.of("schemaVersion", 3, "fields", List.of(field("a", "甲", "NUMBER", true), Map.of("key", "b", "label", "乙", "type", "NUMBER", "required", false,
+                        "calculation", Map.of("operation", "SUM", "operands", List.of("a"), "script", "x")))),
+                Map.of("schemaVersion", 3, "fields", List.of(Map.of("key", "b", "label", "乙", "type", "TEXT", "required", false, "visibleWhen", "missing EXISTS"))),
                 Map.of("schemaVersion", 1, "fields", List.of(field("tenantId", "系统字段", "TEXT", true))),
                 Map.of("schemaVersion", 1, "fields", List.of(Map.of("key", "n", "label", "数字", "type", "NUMBER", "required", true, "minimum", 0))),
                 Map.of("schemaVersion", 1, "fields", List.of(Map.of("key", "n", "label", "数字", "type", "NUMBER", "required", "false"))),
