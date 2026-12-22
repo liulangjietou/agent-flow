@@ -8,7 +8,7 @@ export const riskLabels: Record<SubmissionRiskLevel, string> = {
 
 /** 风险标签公开展示，配置入口排除任何受限字段及含受限列的明细。 */
 export function riskFieldRestricted(field: FormField): boolean {
-  return field.sensitive === true || Object.values(field.nodeAccess ?? {}).some(access => access !== 'READ_ONLY')
+  return field.sensitive === true || Object.values(field.nodeAccess ?? {}).some(access => access === 'MASKED' || access === 'HIDDEN')
     || (field.columns ?? []).some(riskFieldRestricted)
 }
 

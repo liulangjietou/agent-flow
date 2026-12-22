@@ -1,6 +1,6 @@
 import { applyFormRules, requiresRulesVersion, ruleErrors, type FieldCalculation } from './formRules.js'
 
-export type FieldVisibility = 'READ_ONLY' | 'MASKED' | 'HIDDEN'
+export type FieldVisibility = 'EDITABLE' | 'READ_ONLY' | 'MASKED' | 'HIDDEN'
 export type FieldType = 'TEXT' | 'TEXTAREA' | 'NUMBER' | 'DATE' | 'SELECT' | 'BOOLEAN' | 'TABLE' | 'ATTACHMENT' | 'MULTI_SELECT' | 'PERSON' | 'DEPARTMENT'
 export const MAX_FORM_FIELDS = 100, MAX_FORM_OPTIONS = 500
 export interface FormOption { value: string; label: string }
@@ -56,7 +56,8 @@ export function validateFormSchema(schema: FormSchema | null, columnsOnly = fals
   result.fields = schema.fields.map((field, index) => {
     const errors: Record<string, string> = ruleErrors(field, schema.fields.slice(0, index), columnsOnly)
     if (field.sensitive != null && typeof field.sensitive !== 'boolean') errors.sensitive = '敏感字段配置必须是布尔值。'
-    if (field.nodeAccess != null && (typeof field.nodeAccess !== 'object' || Array.isArray(field.nodeAccess) || Object.keys(field.nodeAccess).length > 200 || Object.entries(field.nodeAccess).some(([key, value]) => !key.trim() || key.length > 128 || !['READ_ONLY','MASKED','HIDDEN'].includes(value)))) errors.nodeAccess = '节点字段权限只支持只读、脱敏和隐藏。'
+    if (field.nodeAccess != null && (typeof field.nodeAccess !== 'object' || Array.isArray(field.nodeAccess) || Object.keys(field.nodeAccess).length > 200 || Object.entries(field.nodeAccess).some(([key, value]) => !key.trim() || key.length > 128 || !['EDITABLE','READ_ONLY','MASKED','HIDDEN'].includes(value)))) errors.nodeAccess = '节点字段权限只支持可填写、只读、脱敏和隐藏。'
+    else if (Object.values(field.nodeAccess ?? {}).includes('EDITABLE') && (columnsOnly || !canGrantEditing(field))) errors.nodeAccess = '附件、自动计算字段和单独的明细列不能授权审批节点填写。'
 
     if (!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(field.key)) errors.key = '以字母开头，仅用字母、数字和下划线，最多 64 字符。'
     else if (reserved.has(field.key)) errors.key = '这是系统保留标识，请更换。'
@@ -116,6 +117,8 @@ function validDate(value: string) {
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
   return day <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
 }
+/** 计算结果由系统产生，附件需要独立上传授权，都不能在审批节点填写。 */
+export const canGrantEditing = (field: FormField): boolean => field.type !== 'ATTACHMENT' && field.calculation == null && !field.columns?.some(column => column.type === 'ATTACHMENT')
 /** 列表类空数组、空文本等价于未填写；false 与 0 不是空值。 */
 export function emptyValue(value: unknown, type: FieldType): boolean {
   if (['TABLE', 'ATTACHMENT', 'MULTI_SELECT'].includes(type)) return value == null || Array.isArray(value) && !value.length

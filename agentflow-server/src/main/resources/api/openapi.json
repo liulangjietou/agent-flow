@@ -6504,6 +6504,124 @@
         ]
       }
     },
+    "/api/v1/applications/{id}/field-changes": {
+      "get": {
+        "operationId": "applicationFieldChanges",
+        "tags": [
+          "申请"
+        ],
+        "summary": "审批中的字段修改记录",
+        "description": "按发生顺序返回审批人填写前后的内容。字段按查看人在对应轮次的节点权限展示：脱敏字段返回固定文字，隐藏字段不返回。",
+        "x-access": "同租户管理员、发起人或实际流程参与者",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskFieldChange"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "禁止缓存申请内容。"
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突、定义绑定冲突、委派状态冲突或幂等键复用/过期",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域规则、表单、流程图或状态校验不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "申请标识",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/applications/{id}/audit": {
       "get": {
         "operationId": "applicationAudit",
@@ -6636,6 +6754,7 @@
                 "EXPENSE_REDUCE",
                 "VOTE_REJECT",
                 "RETURN_TO_NODE",
+                "FILL_FIELDS",
                 "APPEND_APPROVER",
                 "ADD_SIGNER",
                 "REMOVE_SIGNER",
@@ -10372,6 +10491,7 @@
                 "EXPENSE_REDUCE",
                 "VOTE_REJECT",
                 "RETURN_TO_NODE",
+                "FILL_FIELDS",
                 "APPEND_APPROVER",
                 "ADD_SIGNER",
                 "REMOVE_SIGNER",
@@ -11932,6 +12052,7 @@
                 "EXPENSE_REDUCE",
                 "VOTE_REJECT",
                 "RETURN_TO_NODE",
+                "FILL_FIELDS",
                 "APPEND_APPROVER",
                 "ADD_SIGNER",
                 "REMOVE_SIGNER",
@@ -35521,6 +35642,275 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/tasks/{taskId}/fields": {
+      "get": {
+        "operationId": "taskEditableFields",
+        "tags": [
+          "任务"
+        ],
+        "summary": "读取当前节点可填写的字段",
+        "description": "只返回发布时授权给当前节点编辑、且当前满足显示条件的字段及其内容；没有可填写字段时 formSchema.fields 为空。会签中已有人表示意见、任务受托协办、结构化业务单据均不可填写。",
+        "x-access": "APPROVER、当前有效审批资格及该任务的直接办理权；代理人和管理员没有额外权限。",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskEditableFields"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "禁止缓存申请内容。"
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突、定义绑定冲突、委派状态冲突或幂等键复用/过期",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域规则、表单、流程图或状态校验不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "description": "资源标识",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "fillTaskFields",
+        "tags": [
+          "任务"
+        ],
+        "summary": "填写当前节点可编辑的字段",
+        "description": "values 只包含要修改的字段，null 表示清空。保存后立即参与后续条件判断，任务仍待办理；提交轮次保留申请人提交的原文，修改前后内容另行留痕。会使其他字段被清除或失效的修改返回 TASK_FIELD_CHANGE_CONFLICT。",
+        "x-access": "APPROVER、当前有效审批资格及该任务的直接办理权；代理人和管理员没有额外权限。",
+        "x-idempotency": true,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskFieldsReceipt"
+                }
+              }
+            },
+            "headers": {
+              "Idempotency-Replayed": {
+                "description": "true 为原成功响应回放；false 为本次执行。",
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足，或 OIDC 会话 CSRF 验证失败（CSRF_INVALID，保留原幂等键后恢复会话）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突、定义绑定冲突、委派状态冲突或幂等键复用/过期",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域规则、表单、流程图或状态校验不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "description": "资源标识",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "每个新写入唯一。同一租户内绑定账号、角色、方法、路径、原始查询与正文；网络结果不明时使用原请求逐字节重试。成功响应保存 24 小时，过期拒绝重放，不重新执行。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          },
+          {
+            "name": "X-CSRF-TOKEN",
+            "in": "header",
+            "required": false,
+            "description": "OIDC 模式必填；由 GET /api/v1/auth/options 取得，演示 Bearer 模式不需要。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-AgentFlow-Actor",
+            "in": "header",
+            "required": false,
+            "description": "OIDC 模式必填；URL 编码的 JSON 数组 [tenantId,userId]，对应本页面已确认的身份。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskFieldsInput"
+              },
+              "example": {
+                "expectedVersion": 4,
+                "values": {
+                  "approvedAmount": "1200.00"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/tasks/{taskId}/return-to-node": {
@@ -62189,12 +62579,13 @@
             "additionalProperties": {
               "type": "string",
               "enum": [
+                "EDITABLE",
                 "READ_ONLY",
                 "MASKED",
                 "HIDDEN"
               ]
             },
-            "description": "节点标识到只读可见性，须引用当前图中的人工审批节点。并行冲突时取更严格权限。"
+            "description": "节点标识到字段权限，须引用当前图中的人工审批、抄送、子流程或服务任务节点。EDITABLE 只能授予顶层字段和人工审批节点；并行冲突时取更严格权限。"
           },
           "calculation": {
             "anyOf": [
@@ -66152,7 +66543,7 @@
                 "HIDDEN"
               ]
             },
-            "description": "节点标识到只读可见性，须引用当前图中的人工审批节点。并行冲突时取更严格权限。"
+            "description": "节点标识到列的读取权限；填写权限只能授予整个明细，不能授予单列。并行冲突时取更严格权限。"
           },
           "calculation": {
             "anyOf": [
@@ -103256,6 +103647,129 @@
           },
           "auditEventId": {
             "type": "string"
+          }
+        }
+      },
+      "TaskEditableFields": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "taskId",
+          "applicationVersion",
+          "formSchema",
+          "values"
+        ],
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "applicationVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "formSchema": {
+            "$ref": "#/components/schemas/FormSchema"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "TaskFieldsInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "values"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "values": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": true,
+            "description": "只包含要修改的字段；null 表示清空。"
+          }
+        }
+      },
+      "TaskFieldsReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "taskId",
+          "applicationId",
+          "applicationVersion",
+          "auditEventId"
+        ],
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "applicationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "applicationVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "auditEventId": {
+            "type": "string"
+          }
+        }
+      },
+      "TaskFieldChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "roundNo",
+          "nodeName",
+          "actor",
+          "changedAt",
+          "formSchema",
+          "before",
+          "after"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "roundNo": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "nodeName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor": {
+            "type": "string"
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "formSchema": {
+            "$ref": "#/components/schemas/FormSchema"
+          },
+          "before": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "after": {
+            "type": "object",
+            "additionalProperties": true
           }
         }
       },

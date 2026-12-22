@@ -76,6 +76,17 @@ public record FormSchema(int schemaVersion, List<Field> fields) {
     /** 提交时同时校验类型、范围、字段白名单和必填完整性，返回内容的含义与草稿校验一致。 */
     public Map<String, Object> validateSubmission(Map<String, Object> payload) { return validate(payload, true); }
 
+    /** 当前内容下节点可以填写的字段，不含显示条件未满足的字段。 */
+    public List<Field> editableFields(String nodeId, Map<String, Object> payload) {
+        var inapplicable = FormRules.present(fields) ? FormRules.apply(fields, fieldTypes(), payload).inapplicable() : Set.<String>of();
+        return fields.stream().filter(field -> field.editableAt(nodeId) && !inapplicable.contains(field.key())).toList();
+    }
+
+    /** 审批节点填写已授权字段后应保存的完整内容。 */
+    public Map<String, Object> fillAtNode(String nodeId, Map<String, Object> current, Map<String, Object> changes) {
+        return FieldFilling.fill(this, nodeId, current, changes);
+    }
+
     /** 返回领域求值器与引擎共同使用的可信类型映射。 */
     public Map<String, String> fieldTypes() {
         Map<String, String> types = new LinkedHashMap<>();
@@ -267,6 +278,9 @@ public record FormSchema(int schemaVersion, List<Field> fields) {
                         || columns.stream().map(Field::key).distinct().count() != columns.size()) {
                     throw invalid("Detail columns must be nonempty, flat and unique");
                 }
+                if (columns.stream().anyMatch(column -> column.nodeAccess() != null && column.nodeAccess().containsValue(FieldVisibility.EDITABLE))) {
+                    throw invalid("Editing is granted to the whole detail table, not to single columns");
+                }
                 if (maxRows != null && (maxRows < 1 || maxRows > MAX_TABLE_ROWS)) throw invalid("Detail row limit is invalid");
             } else if (columns != null || maxRows != null) {
                 throw invalid("Only detail tables can declare columns or row limits");
@@ -291,6 +305,24 @@ public record FormSchema(int schemaVersion, List<Field> fields) {
                     columns == null ? null : columns.stream().map(Field::withoutRules).toList(), maxRows, sensitive, nodeAccess);
         }
 
+        /** 单独展示给办理人的副本：去掉引用其他字段的规则，明细行内计算只依赖本行，予以保留。 */
+        public Field standalone() {
+            if (!hasRules()) return this;
+            return new Field(key, label, type, required, helpText, maxLength, minimum, maximum, options, columns, maxRows, sensitive, nodeAccess);
+        }
+
+        /** 只看节点的明确授权，默认权限始终不可编辑。 */
+        public boolean editableAt(String nodeId) { return nodeAccess != null && nodeAccess.get(nodeId) == FieldVisibility.EDITABLE; }
+
+        /**
+         * 是否支持在审批节点编辑：计算结果由系统产生，附件需要独立上传授权，
+         * 明细的列若对该节点受限，整表保存会丢失其看不到的内容。
+         */
+        public boolean canBeEditedAt(String nodeId) {
+            return calculation == null && type != FieldType.ATTACHMENT && (columns == null || columns.stream()
+                    .allMatch(column -> column.type() != FieldType.ATTACHMENT && !column.visibility(Set.of(nodeId)).restrictsReading()));
+        }
+
         private boolean hasOption(Object value) { return options.stream().anyMatch(option -> option.value().equals(value)); }
 
         /** 多个节点取更严格的可见性；无节点身份不能凭管理员角色绕过限制。 */
@@ -304,7 +336,7 @@ public record FormSchema(int schemaVersion, List<Field> fields) {
 
         /** 公共摘要和索引不能间接暴露任一节点受限的字段。 */
         public boolean restricted() {
-            return Boolean.TRUE.equals(sensitive) || nodeAccess != null && nodeAccess.values().stream().anyMatch(value -> value != FieldVisibility.READ_ONLY)
+            return Boolean.TRUE.equals(sensitive) || nodeAccess != null && nodeAccess.values().stream().anyMatch(FieldVisibility::restrictsReading)
                     || columns != null && columns.stream().anyMatch(Field::restricted);
         }
 

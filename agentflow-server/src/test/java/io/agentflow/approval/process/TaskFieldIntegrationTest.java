@@ -1,0 +1,159 @@
+package io.agentflow.approval.process;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import io.agentflow.auth.AuthService;
+import io.agentflow.common.Actor;
+import io.agentflow.common.JsonUtil;
+import io.agentflow.definition.DefinitionApplicationService;
+import io.agentflow.form.FieldCalculation;
+import io.agentflow.form.FieldVisibility;
+import io.agentflow.form.FormSchema;
+import io.agentflow.form.FormSchema.Field;
+import io.agentflow.form.FormSchema.FieldType;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.flowable.engine.TaskService;
+import org.flowable.task.api.Task;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+
+import static io.agentflow.definition.DefinitionModels.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 审批人填写本节点字段、后续条件使用新值，以及修改记录按字段权限展示。
+ * @author owlzhangfq@gmail.com
+ */
+@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:task-fields;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000", "agentflow.auth.demo-enabled=true"})
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
+class TaskFieldIntegrationTest {
+    @Autowired MockMvc mvc;
+    @Autowired AuthService auth;
+    @Autowired JsonUtil json;
+    @Autowired DefinitionApplicationService definitions;
+    @Autowired TaskService tasks;
+    @Autowired JdbcTemplate jdbc;
+
+    @Test
+    void filledAmountDrivesTheNextBranchAndKeepsTheSubmittedRound() throws Exception {
+        String id = submit("user:finance", Map.of());
+        Task first = task(id);
+        var editable = get("/tasks/" + first.getId() + "/fields", "finance", 200);
+        assertThat(editable.path("formSchema").path("fields").findValuesAsText("key")).containsExactly("approved", "secret");
+        assertThat(editable.path("values")).isEmpty();
+        fill(first, "finance", id, Map.of("claimed", "1"), 422, "TASK_FIELD_NOT_EDITABLE");
+        assertThat(fill(first, "finance", id, Map.of("approved", "x"), 422, "FORM_VALIDATION_FAILED").path("details").path("fieldErrors").path("approved").asText())
+                .isEqualTo("INVALID_NUMBER");
+        fill(first, "bob", id, Map.of("approved", "80"), 403, "FORBIDDEN");
+        fill(first, "finance", id, Map.of("approved", "5000", "secret", "内部说明"), 200, null);
+
+        var detail = get("/applications/" + id, "employee", 200);
+        assertThat(detail.path("payload").path("approved").asText()).isEqualTo("5000");
+        assertThat(detail.path("payload").path("gap").asText()).isEqualTo("-4900");
+        assertThat(detail.path("status").asText()).isEqualTo("IN_APPROVAL");
+        assertThat(jdbc.queryForObject("SELECT payload_json FROM approval_submission_round WHERE application_id=?", String.class, id)).doesNotContain("approved");
+        assertThat(jdbc.queryForObject("SELECT payload_json FROM audit_event WHERE application_id=? AND action='FILL_FIELDS'", String.class, id))
+                .contains("修改了 3 个字段").doesNotContain("内部说明", "5000");
+        // 填写后任务仍待办理；批准时按新金额进入经理节点。
+        assertThat(task(id).getId()).isEqualTo(first.getId());
+        act(id, "finance", "APPROVE");
+        assertThat(task(id).getTaskDefinitionKey()).isEqualTo("large");
+
+        var own = get("/applications/" + id + "/field-changes", "employee", 200).path(0);
+        assertThat(own.path("actor").asText()).isEqualTo("finance");
+        assertThat(own.path("nodeName").asText()).isEqualTo("财务核定");
+        assertThat(own.path("before").path("approved").isNull()).isTrue();
+        assertThat(own.path("after").path("secret").asText()).isEqualTo("内部说明");
+        var masked = get("/applications/" + id + "/field-changes", "manager", 200).path(0);
+        assertThat(masked.path("after").path("secret").asText()).isEqualTo("已脱敏");
+        assertThat(masked.path("after").path("approved").asText()).isEqualTo("5000");
+        assertThat(get("/tasks/" + task(id).getId() + "/fields", "manager", 200).path("formSchema").path("fields")).isEmpty();
+        assertThat(get("/applications/" + id + "/audit?action=FILL_FIELDS", "employee", 200).path("items")).hasSize(1);
+    }
+
+    @Test
+    void staleVersionsAndRepeatedRequestsDoNotWriteTwice() throws Exception {
+        String id = submit("user:finance", Map.of());
+        Task task = task(id);
+        long version = version(id);
+        String key = UUID.randomUUID().toString();
+        var body = Map.of("expectedVersion", version, "values", Map.of("approved", "80"));
+        var first = post("/tasks/" + task.getId() + "/fields", "finance", key, body, 200);
+        assertThat(post("/tasks/" + task.getId() + "/fields", "finance", key, body, 200)).isEqualTo(first);
+        assertThat(version(id)).isEqualTo(version + 1);
+        assertThat(post("/tasks/" + task.getId() + "/fields", "finance", UUID.randomUUID().toString(), body, 409).path("code").asText()).isEqualTo("CONCURRENCY_CONFLICT");
+        fill(task, "finance", id, Map.of("approved", "80"), 422, "TASK_FIELD_CHANGE_CONFLICT");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_field_change WHERE application_id=?", Integer.class, id)).isEqualTo(1);
+        act(id, "finance", "APPROVE");
+        assertThat(application(id).path("status").asText()).isEqualTo("APPROVED");
+    }
+
+    @Test
+    void countersignMembersCannotChangeContentAfterAnOpinion() throws Exception {
+        String id = submit("role:FINANCE", Map.of("approvalMode", "ALL"));
+        Task mine = assigned(id, "finance");
+        fill(mine, "finance", id, Map.of("approved", "50"), 200, null);
+        act(id, "finance", "APPROVE");
+        Task other = assigned(id, "admin");
+        assertThat(get("/tasks/" + other.getId() + "/fields", "admin", 200).path("formSchema").path("fields")).isEmpty();
+        fill(other, "admin", id, Map.of("approved", "60"), 422, "TASK_FIELD_NOT_EDITABLE");
+    }
+
+    private String submit(String rule, Map<String, String> extra) throws Exception {
+        var editable = Map.of("review", FieldVisibility.EDITABLE);
+        var schema = new FormSchema(3, List.of(number("claimed", true, null, null), number("approved", false, editable, null),
+                new Field("secret", "内部说明", FieldType.TEXT, false, null, null, null, null, null, null, null, true, editable),
+                number("gap", false, null, new FieldCalculation(FieldCalculation.Operation.SUBTRACT, List.of("claimed", "approved"), null))));
+        var review = new HashMap<>(extra); review.put("assigneeRule", rule);
+        var graph = new Graph(List.of(new Node("start", "开始", NodeType.START, Map.of()), new Node("review", "财务核定", NodeType.USER_TASK, review),
+                new Node("gate", "金额判断", NodeType.EXCLUSIVE_GATEWAY, Map.of()), new Node("large", "大额审批", NodeType.USER_TASK, Map.of("assigneeRule", "user:manager")),
+                new Node("end", "结束", NodeType.END, Map.of())),
+                List.of(new Edge("e1", "start", "review", ""), new Edge("e2", "review", "gate", ""), new Edge("e3", "gate", "large", "approved > 1000"),
+                        new Edge("e4", "gate", "end", "", true), new Edge("e5", "large", "end", "")));
+        String key = "fields-" + UUID.randomUUID();
+        var draft = definitions.create("demo", key, "节点填写", graph, schema);
+        definitions.publish(new Actor("demo", "admin", Set.of("ADMIN")), draft.id(), draft.revision(), "发布");
+        String id = post("/applications", "employee", UUID.randomUUID().toString(), Map.of("businessNo", UUID.randomUUID().toString(), "processKey", key,
+                "definitionVersion", 1, "title", "节点填写", "payload", Map.of("claimed", "100")), 201).path("id").asText();
+        post("/applications/" + id + "/submit", "employee", UUID.randomUUID().toString(), Map.of("expectedVersion", 1), 200);
+        return id;
+    }
+    private static Field number(String key, boolean required, Map<String, FieldVisibility> access, FieldCalculation calculation) {
+        return new Field(key, key, FieldType.NUMBER, required, null, null, null, null, null, null, null, null, access, null, calculation);
+    }
+    private JsonNode fill(Task task, String user, String id, Map<String, Object> values, int status, String code) throws Exception {
+        var result = post("/tasks/" + task.getId() + "/fields", user, UUID.randomUUID().toString(), Map.of("expectedVersion", version(id), "values", values), status);
+        if (code != null) assertThat(result.path("code").asText()).isEqualTo(code);
+        return result;
+    }
+    private void act(String id, String user, String action) throws Exception {
+        Task task = all(id).stream().filter(item -> user.equals(item.getAssignee())).findFirst().orElseGet(() -> all(id).get(0));
+        post("/tasks/" + task.getId() + "/actions", user, UUID.randomUUID().toString(), Map.of("action", action, "comment", "意见", "expectedVersion", version(id)), 200);
+    }
+    private List<Task> all(String id) { return tasks.createTaskQuery().processVariableValueEquals("applicationId", id).orderByTaskAssignee().asc().list(); }
+    private Task task(String id) { assertThat(all(id)).hasSize(1); return all(id).get(0); }
+    private Task assigned(String id, String user) { return all(id).stream().filter(item -> user.equals(item.getAssignee())).findFirst().orElseThrow(); }
+    private JsonNode application(String id) throws Exception { return get("/applications/" + id, "employee", 200); }
+    private long version(String id) throws Exception { return application(id).path("version").asLong(); }
+    private JsonNode post(String path, String user, String key, Object body, int status) throws Exception {
+        return json.read(mvc.perform(MockMvcRequestBuilders.post("/api/v1" + path).header("Idempotency-Key", key)
+                .header("Authorization", "Bearer " + auth.login("demo", user, "demo").token()).contentType(MediaType.APPLICATION_JSON).content(json.write(body)))
+                .andExpect(status().is(status)).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8), JsonNode.class);
+    }
+    private JsonNode get(String path, String user, int status) throws Exception {
+        return json.read(mvc.perform(MockMvcRequestBuilders.get("/api/v1" + path).header("Authorization", "Bearer " + auth.login("demo", user, "demo").token()))
+                .andExpect(status().is(status)).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8), JsonNode.class);
+    }
+}
