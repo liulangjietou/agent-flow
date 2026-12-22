@@ -6,6 +6,7 @@ import RoundDiagram from './RoundDiagram.vue'
 import SubprocessRelations from './SubprocessRelations.vue'
 import type { RelatedRound } from '../subprocessRelations'
 import InstanceControlPanel from './InstanceControlPanel.vue'
+import TaskReassignmentPanel from './TaskReassignmentPanel.vue'
 import type { InstanceControlView } from '../instanceControl'
 import ExpenseDetail from './ExpenseDetail.vue'
 import ExpensePlanDetail from './ExpensePlanDetail.vue'
@@ -281,6 +282,7 @@ onUnmounted(() => { initiatorRequirements.clear(); returnFocus?.focus() })
         <div class="record-meta"><span class="status-chip">{{ stateLabel(application.status) }}</span><span>第 {{ application.roundNo }} 轮</span><span>{{ application.businessNo }}</span></div>
         <p class="record-binding">{{ application.processKey }} · v{{ application.definitionVersion }} · 申请人 {{ application.createdBy }}</p>
         <InstanceControlPanel v-if="application.status === 'IN_APPROVAL'" :application-id="application.id" :round-no="application.roundNo" :version="application.version" :scope-key="scopeKey" :locked="saving || expenseBusy || writesBlocked" @state="runtimeUpdated" @busy="runtimeBusy = $event" @changed="load(); emit('changed')" />
+        <TaskReassignmentPanel v-if="application.status === 'IN_APPROVAL' && runtimeState?.canReassign && !runtimeBlocked" :application-id="application.id" :round-no="application.roundNo" :version="application.version" :scope-key="scopeKey" :locked="saving || expenseBusy || writesBlocked" @busy="runtimeBusy = $event" @changed="load(); emit('changed')" />
         <div v-if="['RETURNED', 'WITHDRAWN'].includes(application.status)" class="return-context">
           <strong>{{ conclusionLabel }}</strong><p>{{ conclusionReason }}</p>
           <small v-if="currentRound?.completedBy">{{ currentRound.completedBy }}<template v-if="currentRound.completedAt"> · {{ timeLabel(currentRound.completedAt) }}</template></small>

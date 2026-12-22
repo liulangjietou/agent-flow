@@ -62,6 +62,7 @@ onUnmounted(() => { generation++; query.clear(); emit('busy', false) })
       <template v-if="query.value.state === 'PAUSED'"><p v-if="query.value.pausedAt">暂停于 {{ time(query.value.pausedAt) }}</p><p>原待办和审批意见已保留。请管理员恢复后继续办理或撤回。</p><p v-if="!query.value.pausedAt">当前缺少可恢复的暂停依据，请管理员核对原运行记录。</p></template>
       <p v-else-if="query.value.state === 'RUNNING'">当前待办按各自期限继续办理。</p>
       <p v-else-if="query.value.state === 'ENDED'">本轮已经结束，可查看审批轨迹与操作审计。</p>
+      <p v-else-if="query.value.canTerminate">流程实例已不存在，本轮无法继续审批。请终止本轮，并通知申请人重新发起。</p>
       <p v-else>暂时不能确认本轮实例，请管理员核对运行记录。</p>
       <div v-if="!fresh" class="instance-stale" role="status"><p>申请已更新，请先读取最新详情。</p><button type="button" class="secondary" :disabled="busy || locked" @click="emit('changed')">刷新申请详情</button></div>
       <form v-else-if="selected" @submit.prevent="execute">

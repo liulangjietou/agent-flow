@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.flowable.engine.HistoryService;
+import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
 import org.flowable.task.api.Task;
 import org.junit.jupiter.api.Test;
@@ -45,6 +46,7 @@ class ApprovalPathRequiredIntegrationTest {
     @Autowired DefinitionApplicationService definitions;
     @Autowired ApplicationContext context;
     @Autowired TaskService tasks;
+    @Autowired RuntimeService runtime;
     @Autowired HistoryService history;
 
     @Test
@@ -98,6 +100,32 @@ class ApprovalPathRequiredIntegrationTest {
         mvc.perform(post("/api/v1/tasks/" + task.getId() + "/actions").header("Authorization", token("manager"))
                         .contentType(MediaType.APPLICATION_JSON).content(json.write(Map.of("action", "APPROVE", "expectedVersion", 2))))
                 .andExpect(status().isOk()).andExpect(jsonPath("applicationStatus").value("APPROVED"));
+    }
+
+    @Test
+    void anAdministratorCanTerminateAnApplicationWhoseInstanceNoLongerExists() throws Exception {
+        String id = created(publishedBeforeTheCheck(), "500");
+        submit(id, 1).andExpect(status().isOk());
+        String instanceId = tasks.createTaskQuery().processVariableValueEquals("applicationId", id).singleResult().getProcessInstanceId();
+        // 还原修复前的历史现场：引擎实例已经结束，申请和轮次仍停在审批中。
+        runtime.deleteProcessInstance(instanceId, "legacy ended without approval");
+        String control = "/api/v1/applications/" + id + "/rounds/1/runtime";
+        mvc.perform(get(control).header("Authorization", token("alice"))).andExpect(status().isOk())
+                .andExpect(jsonPath("state").value("UNAVAILABLE")).andExpect(jsonPath("canTerminate").value(false));
+        mvc.perform(get(control).header("Authorization", token("admin"))).andExpect(status().isOk())
+                .andExpect(jsonPath("state").value("UNAVAILABLE")).andExpect(jsonPath("canPause").value(false))
+                .andExpect(jsonPath("canResume").value(false)).andExpect(jsonPath("canTerminate").value(true));
+        var input = json.write(Map.of("expectedVersion", 2, "reason", "实例已不存在，请申请人重新发起"));
+        for (String action : List.of("pause", "resume")) mvc.perform(post(control + "/" + action).header("Authorization", token("admin"))
+                .contentType(MediaType.APPLICATION_JSON).content(input)).andExpect(status().isNotFound());
+        mvc.perform(post(control + "/terminate").header("Authorization", token("alice"))
+                .contentType(MediaType.APPLICATION_JSON).content(input)).andExpect(status().isForbidden());
+        mvc.perform(post(control + "/terminate").header("Authorization", token("admin"))
+                        .contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isOk()).andExpect(jsonPath("state").value("ENDED")).andExpect(jsonPath("applicationVersion").value(3));
+        application(id).andExpect(jsonPath("status").value("CANCELLED"));
+        mvc.perform(get("/api/v1/applications/" + id + "/rounds").header("Authorization", token("alice")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("CANCELLED"));
     }
 
     private String publishedBeforeTheCheck() {

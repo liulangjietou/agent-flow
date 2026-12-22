@@ -11,12 +11,15 @@ import org.flowable.engine.TaskService;
 import org.flowable.engine.runtime.Execution;
 import org.flowable.task.api.DelegationState;
 import org.flowable.task.api.Task;
+import org.flowable.task.api.history.HistoricTaskInstance;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 会签增减的引擎防腐层；只操作原多实例，不修改最初组织快照，不把取消计为同意。
@@ -58,10 +61,8 @@ public class FlowableCountersignRuntime {
         var pending = tasks.createTaskQuery().processInstanceId(source.getProcessInstanceId())
                 .taskDefinitionKey(source.getTaskDefinitionKey()).active().list().stream()
                 .map(task -> member(task, root)).toList();
-        // 平台图禁止循环，父子实例独立；取消历史不属于已同意，原责任和实际批准人分别保留。
-        var completed = history.createHistoricTaskInstanceQuery().processInstanceId(source.getProcessInstanceId())
-                .taskDefinitionKey(source.getTaskDefinitionKey()).finished().list().stream()
-                .filter(task -> task.getDeleteReason() == null).toList();
+        // 父子实例独立，原责任和实际批准人分别保留。
+        var completed = approved(source);
         var completedResponsibilities = completed.stream().map(task -> {
             var principals = proxyParticipation.principals(task.getId());
             if (principals.size() > 1) throw invalid();
@@ -97,6 +98,38 @@ public class FlowableCountersignRuntime {
         Scope after = read(source);
         requireDelta(before, after, -1);
         return new Change(before.executionId(), selected.taskId(), selected.user(), before.membership().total(), after.membership().total(), after.membership().completed());
+    }
+
+    /** 改派只替换一名未决成员的责任身份，原名单快照、分母、期限和已有意见保持；任一与比例会签同样适用。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void replaceResponsibility(Task source, String targetUser) {
+        if (responsibleUsers(source).contains(targetUser)) {
+            throw new DomainException(ErrorCode.COUNTERSIGN_MEMBER_EXISTS, "The user already has responsibility for this countersign node");
+        }
+        runtime.setVariableLocal(source.getExecutionId(), USER, targetUser);
+    }
+
+    /** 本节点未决责任人与已同意人员；同一人不能通过责任变更取得第二票。 */
+    public Set<String> responsibleUsers(Task source) {
+        String rootId = execution(source.getExecutionId()).getParentId();
+        var users = new HashSet<String>();
+        for (Task task : tasks.createTaskQuery().processInstanceId(source.getProcessInstanceId()).taskDefinitionKey(source.getTaskDefinitionKey()).list()) {
+            if (!rootId.equals(execution(task.getExecutionId()).getParentId())
+                    || !(runtime.getVariableLocal(task.getExecutionId(), USER) instanceof String responsibility)) throw invalid();
+            users.add(responsibility);
+        }
+        for (var task : approved(source)) {
+            users.add(task.getAssignee());
+            users.addAll(proxyParticipation.principals(task.getId()));
+        }
+        return users;
+    }
+
+    private List<HistoricTaskInstance> approved(Task source) {
+        // 平台图禁止循环，同一节点在本轮只执行一次；取消历史不属于已同意。
+        return history.createHistoricTaskInstanceQuery().processInstanceId(source.getProcessInstanceId())
+                .taskDefinitionKey(source.getTaskDefinitionKey()).finished().list().stream()
+                .filter(task -> task.getDeleteReason() == null).toList();
     }
 
     private CountersignMembership.Member member(Task task, Execution root) {

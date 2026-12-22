@@ -42,6 +42,7 @@ import type { AssistRunDetail, AssistRunFilter, AssistRunPage, AssistInputOption
 import type { WebhookFilters, WebhookPage, WebhookTarget, WebhookDetail, WebhookItem, WebhookOverview, WebhookOverviewFilters } from './webhooks'
 import type { RoundDiagram } from './roundDiagram'
 import { validateTimerReceipt, type TimerView, type TimerRetryInput, type TimerReceipt } from './timerWaits.js'
+import { validateReassignmentReceipt, type TaskReassignmentInput, type TaskReassignmentReceipt } from './taskReassignment.js'
 import { validateInstanceReceipt, type InstanceControlAction, type InstanceControlInput, type InstanceControlView } from './instanceControl.js'
 import type { AuditSearchFilters, AuditSearchPage } from './auditSearch'
 import type { ApplicationSearchFilters, ApplicationSearchPage } from './applicationSearch'
@@ -432,6 +433,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       NOTIFICATION_CONSENT_REVOKED: '当前收件资格或原通知偏好已失效，不能重试旧提醒。',
       NOTIFICATION_BINDING_UNAVAILABLE: '原收件绑定不可用或已经变更，不能把旧提醒改投新地址。',
       NOTIFICATION_DUPLICATE_ACK_REQUIRED: '接收方可能已经收到，请明确确认可能重复后再重试。',
+      INSTANCE_PAUSED: '本轮审批已暂停，请管理员恢复后再操作。',
       COUNTERSIGN_ASSIGNMENT_FIXED: '会签任务不能转交、释放或重新领取；可委派协助后回交，或使用独立加减签入口。',
       APPROVAL_PATH_REQUIRED: '按当前填写内容，此流程不经任何审批就会结束，申请未提交。请联系流程管理员补齐审批步骤并发布新版本。',
       COUNTERSIGN_NO_MEMBERS: '会签节点当前没有有效审批人，本次操作未生效，请联系管理员补齐审批名单。',
@@ -624,6 +626,8 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
   if (membership) validateCountersignReceipt(result as CountersignReceipt, decodeURIComponent(membership[1]!), JSON.parse(operation.body!) as CountersignInput)
   const timer = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/timers\/([^/?]+)\/retry$/.exec(operation.path)
   if (timer) validateTimerReceipt(result as TimerReceipt, decodeURIComponent(timer[1]!), Number(timer[2]), decodeURIComponent(timer[3]!), JSON.parse(operation.body!) as TimerRetryInput)
+  const reassignment = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/runtime\/tasks\/([^/?]+)\/reassign$/.exec(operation.path)
+  if (reassignment) validateReassignmentReceipt(result, decodeURIComponent(reassignment[1]!), Number(reassignment[2]), decodeURIComponent(reassignment[3]!), JSON.parse(operation.body!) as TaskReassignmentInput)
   const instance = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/runtime\/(pause|resume|terminate)$/.exec(operation.path)
   if (instance) validateInstanceReceipt(result as InstanceControlView, decodeURIComponent(instance[1]!), Number(instance[2]), instance[3] as InstanceControlAction, JSON.parse(operation.body!) as InstanceControlInput)
   if (/^\/applications\/[^/?]+\/draft-assist-runs(?:\/[^/?]+\/review)?$/.test(operation.path)) validateDraftReceipt(result, operation.path, operation.body!)
@@ -691,6 +695,9 @@ export const api = {
   eventInboxHistory: (id: string, beforeVersion: number | undefined, signal: AbortSignal) => request<EventInboxHistory>(`/integrations/events/${encodeURIComponent(id)}/history` + historyQuery({ limit: 25, beforeVersion }), { signal, cache: 'no-store' }).then(value => readEventInboxHistory(value, id, beforeVersion)),
   retryEvent: (id: string, input: EventRetryInput) => write<EventInboxItem>(`/integrations/events/${encodeURIComponent(id)}/retry`, 'POST', '重新处理原事件', input),
   eventWaits: (id: string, round: number, signal: AbortSignal) => request<EventWaitView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/event-waits`, { signal, cache: 'no-store' }).then(value => readEventWaits(value, id, round)),
+  reassignableTasks: (id: string, round: number, signal: AbortSignal) => request<unknown>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime/tasks`, { signal, cache: 'no-store' }),
+  reassignmentTargets: (id: string, round: number, taskId: string, signal: AbortSignal) => request<unknown>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime/tasks/${encodeURIComponent(taskId)}/targets`, { signal, cache: 'no-store' }),
+  reassignTask: (id: string, round: number, taskId: string, input: TaskReassignmentInput) => write<TaskReassignmentReceipt>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime/tasks/${encodeURIComponent(taskId)}/reassign`, 'POST', '改派在途待办', input),
   instanceControl: (id: string, round: number, signal: AbortSignal) => request<InstanceControlView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime`, { signal, cache: 'no-store' }),
   controlInstance: (id: string, round: number, action: InstanceControlAction, input: InstanceControlInput) => write<InstanceControlView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime/${action}`, 'POST', action === 'pause' ? '暂停本轮审批' : action === 'resume' ? '恢复本轮审批' : '终止本轮审批', input),
   timerWaits: (id: string, round: number, signal: AbortSignal) => request<TimerView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/timers`, { signal, cache: 'no-store' }),

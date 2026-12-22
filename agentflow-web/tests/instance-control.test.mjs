@@ -14,10 +14,10 @@ globalThis.localStorage = { getItem: () => 'instance-test-token', setItem() {}, 
 const box = value => ({ value })
 const settle = () => new Promise(resolve => setImmediate(resolve))
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null })
-const view = () => ({ applicationId: 'application', roundNo: 1, applicationVersion: 3, state: 'RUNNING', canPause: true, canResume: false, canTerminate: true })
-const paused = () => ({ ...view(), applicationVersion: 4, state: 'PAUSED', pausedAt: '2026-10-01T08:00:00Z', canPause: false, canResume: true })
+const view = () => ({ applicationId: 'application', roundNo: 1, applicationVersion: 3, state: 'RUNNING', canPause: true, canResume: false, canTerminate: true, canReassign: true })
+const paused = () => ({ ...view(), applicationVersion: 4, state: 'PAUSED', pausedAt: '2026-10-01T08:00:00Z', canPause: false, canResume: true, canReassign: false })
 const input = () => ({ expectedVersion: 3, reason: '核对当前审批资料' })
-const ended = version => ({ ...view(), applicationVersion: version, state: 'ENDED', canPause: false, canResume: false, canTerminate: false })
+const ended = version => ({ ...view(), applicationVersion: version, state: 'ENDED', canPause: false, canResume: false, canTerminate: false, canReassign: false })
 const panelProps = () => reactive({ applicationId: 'application', roundNo: 1, version: 3, scopeKey: 'demo:admin', locked: false })
 function mount(Component, props, handlers = {}) {
   const app = renderer.createApp({ ...Component, setup: (_, context) => Component.setup(props, context), render: () => null }, { ...props, ...handlers })
@@ -66,6 +66,16 @@ test('终止要求本轮管理权限和明确原因，只接受无后续操作�
     }
     assert.throws(() => rules.instanceControlInput({ ...initial, canTerminate: false }, initial.applicationVersion, 'terminate', '原因'))
   }
+})
+
+test('实例已不存在时只允许管理员终止，绑定不一致时不开放任何操作', () => {
+  const lost = { ...view(), state: 'UNAVAILABLE', canPause: false, canReassign: false }
+  rules.validateInstanceView(lost, 'application', 1)
+  const command = rules.instanceControlInput(lost, 3, 'terminate', '实例已不存在')
+  rules.validateInstanceReceipt(ended(4), 'application', 1, 'terminate', command)
+  for (const action of ['pause', 'resume']) assert.throws(() => rules.instanceControlInput(lost, 3, action, '原因'))
+  assert.throws(() => rules.instanceControlInput({ ...lost, canTerminate: false }, 3, 'terminate', '原因'))
+  for (const change of [{ canPause: true }, { canResume: true }, { canReassign: true }]) assert.throws(() => rules.validateInstanceView({ ...lost, ...change }, 'application', 1))
 })
 
 test('运行和暂停中的终止面板均先确认，取消不发送，成功只刷新原申请', async () => {
