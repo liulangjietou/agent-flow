@@ -40,6 +40,7 @@ public class AuthenticationConfiguration {
             ObjectProvider<ClientRegistrationRepository> clients, JsonUtil json,
             ObjectProvider<OidcLogoutScopes> logoutScopes,
             @Qualifier("oidcLogoutDecoder") ObjectProvider<JwtDecoder> logoutDecoders,
+            @Value("${agentflow.auth.refresh.enabled:false}") boolean refreshEnabled,
             @Value("${agentflow.web.allowed-origin:http://localhost:5173}") String origin) throws Exception {
         http.authorizeHttpRequests(access -> access.anyRequest().permitAll())
                 .requestCache(cache -> cache.disable()).httpBasic(basic -> basic.disable())
@@ -69,7 +70,7 @@ public class AuthenticationConfiguration {
                             "traceId", RequestTrace.id(request), "path", request.getRequestURI())));
                 }))
                 .oauth2Login(login -> login.clientRegistrationRepository(repository)
-                        .authorizedClientRepository(new DiscardingAuthorizedClientRepository()).loginPage(home)
+                        .authorizedClientRepository(new DiscardingAuthorizedClientRepository(refreshEnabled)).loginPage(home)
                         .authorizationEndpoint(endpoint -> {
                             endpoint.authorizationRequestResolver(resolver);
                             if (revocations != null) endpoint.authorizationRequestRepository(

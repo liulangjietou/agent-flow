@@ -112,8 +112,8 @@ public class ApplicationController {
      * 创建申请请求。
      * @author owlzhangfq@gmail.com
      */
-    public record CreateApplicationRequest(@NotBlank String businessNo, @NotBlank String processKey,
-                                           @NotNull Long definitionVersion, @NotBlank String title,
+    public record CreateApplicationRequest(@NotBlank @Size(max = 128) String businessNo, @NotBlank @Size(max = 128) String processKey,
+                                           @NotNull Long definitionVersion, @NotBlank @Size(max = 256) String title,
                                            Map<String, Object> payload) { }
     /**
      * 提交申请请求。

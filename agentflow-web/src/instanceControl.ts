@@ -2,7 +2,7 @@
 export interface InstanceControlView {
   applicationId: string; roundNo: number; applicationVersion: number
   state: 'RUNNING' | 'PAUSED' | 'ENDED' | 'UNAVAILABLE'
-  pausedAt?: string | null; canPause: boolean; canResume: boolean; canTerminate: boolean
+  pausedAt?: string | null; canPause: boolean; canResume: boolean; canTerminate: boolean; canReassign: boolean
 }
 /** @author owlzhangfq@gmail.com */
 export type InstanceControlAction = 'pause' | 'resume' | 'terminate'
@@ -16,7 +16,8 @@ export function validateInstanceView(value: InstanceControlView, id: string, rou
   if (!value || value.applicationId !== id || value.roundNo !== round || !positive(value.applicationVersion)
       || !['RUNNING', 'PAUSED', 'ENDED', 'UNAVAILABLE'].includes(value.state)
       || typeof value.canPause !== 'boolean' || typeof value.canResume !== 'boolean' || typeof value.canTerminate !== 'boolean'
-      || value.canTerminate && !['RUNNING', 'PAUSED'].includes(value.state)
+      || typeof value.canReassign !== 'boolean' || value.canReassign && value.state !== 'RUNNING'
+      || value.canTerminate && value.state === 'ENDED'
       || value.canPause && value.state !== 'RUNNING' || value.canResume && (value.state !== 'PAUSED' || !time(value.pausedAt))
       || value.pausedAt != null && (value.state !== 'PAUSED' || !time(value.pausedAt))) {
     throw new Error('运行状态与当前轮次不一致，请重新读取。')
@@ -29,7 +30,7 @@ export function instanceControlInput(view: InstanceControlView, version: number,
   if (!view || view.applicationVersion !== version || !positive(version)
       || !(action === 'pause' ? view.state === 'RUNNING' && view.canPause
         : action === 'resume' ? view.state === 'PAUSED' && view.canResume
-        : action === 'terminate' && ['RUNNING', 'PAUSED'].includes(view.state) && view.canTerminate)) {
+        : action === 'terminate' && view.state !== 'ENDED' && view.canTerminate)) {
     throw new Error('当前状态已变化，请刷新申请详情后核对。')
   }
   const comment = reason.trim()

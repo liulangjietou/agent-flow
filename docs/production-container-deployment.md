@@ -55,7 +55,7 @@ secrets:
     file: /etc/agentflow/secrets/notification-smtp-password
 ```
 
-再在 `enterprise.yml` 中写 `password: ${notification_smtp_password}`。部署命令在已有 `-f` 之后追加 `-f /etc/agentflow/compose.integrations.yml`，后续重建也要带上。文件权限要求同上（UID 10001 可读）。文件名只用小写字母、数字和下划线，不要与平台已有配置项重名；已挂载的 `database_password`、`oidc_client_secret` 等也会以同名配置项出现，不要在集成里复用它们。各集成的字段和启用顺序见对应专题文档。`AGENTFLOW_OIDC_BACKCHANNEL_LOGOUT` 默认 false，身份源正确注册通知地址并完成联调后再启用。
+再在 `enterprise.yml` 中写 `password: ${notification_smtp_password}`。部署命令在已有 `-f` 之后追加 `-f /etc/agentflow/compose.integrations.yml`，后续重建也要带上。文件权限要求同上（UID 10001 可读）。文件名只用小写字母、数字和下划线，不要与平台已有配置项重名；已挂载的 `database_password`、`oidc_client_secret` 等也会以同名配置项出现，不要在集成里复用它们。各集成的字段和启用顺序见对应专题文档。`AGENTFLOW_OIDC_BACKCHANNEL_LOGOUT` 默认 false，身份源正确注册通知地址并完成联调后再启用。`AGENTFLOW_OIDC_SESSION_REFRESH` 默认 false，用于[到期前自动续期](enterprise-oidc.md#会话续期)。
 
 内部 CA 的身份源需要另外为服务器 JVM 配置可信证书库。可通过企业 Compose override 将信任库只读挂载，并设置 `JAVA_TOOL_OPTIONS` 的 `javax.net.ssl.trustStore` 等属性。不要关闭证书验证，也不要把验收用证书加入操作系统的全局信任。本阶段不提供企业 CA 自动分发。
 

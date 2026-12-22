@@ -3655,6 +3655,80 @@
         }
       }
     },
+    "/api/v1/auth/session/refresh": {
+      "post": {
+        "operationId": "refreshEnterpriseSession",
+        "tags": [
+          "认证"
+        ],
+        "summary": "续期企业会话",
+        "description": "仅在部署启用 agentflow.auth.refresh.enabled 时可用，需要 CSRF 和 X-AgentFlow-Actor。距离到期超过两分钟时只返回现有到期时间；临近到期时用服务端会话中的刷新令牌换取新的 ID Token，核对同一账号后按最新角色更新会话。响应不含令牌。身份源拒绝或未签发刷新令牌时返回 409 / SESSION_REFRESH_UNAVAILABLE，原会话在到期前继续有效。",
+        "x-access": "当前已登录账号",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF 验证失败（CSRF_INVALID）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "当前会话无法续期（SESSION_REFRESH_UNAVAILABLE）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "身份源暂不可用（AUTHENTICATION_UNAVAILABLE），可稍后重试",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/logout": {
       "post": {
         "operationId": "logout",
@@ -6551,6 +6625,7 @@
                 "CLAIM",
                 "RELEASE",
                 "TRANSFER",
+                "REASSIGN",
                 "DELEGATE",
                 "RESOLVE",
                 "RETURN",
@@ -9959,6 +10034,7 @@
                 "CLAIM",
                 "RELEASE",
                 "TRANSFER",
+                "REASSIGN",
                 "DELEGATE",
                 "RESOLVE",
                 "RETURN",
@@ -11501,6 +11577,7 @@
                 "CLAIM",
                 "RELEASE",
                 "TRANSFER",
+                "REASSIGN",
                 "DELEGATE",
                 "RESOLVE",
                 "RETURN",
@@ -34796,7 +34873,7 @@
           "申请"
         ],
         "summary": "读取本轮运行状态",
-        "description": "读取原绑定实例的运行、暂停、结束或不可用状态，不返回引擎变量。当前管理员仅可操作本轮在审实例；历史轮次只读。暂停前字段权限保持，办理权限停止；禁止查询参数。",
+        "description": "读取原绑定实例的运行、暂停、结束或不可用状态，不返回引擎变量。当前管理员仅可操作本轮在审实例；历史轮次只读。实例已不存在的在审申请返回 UNAVAILABLE，此时管理员只能终止。暂停前字段权限保持，办理权限停止；禁止查询参数。",
         "x-access": "同租户管理员、发起人或实际流程参与者",
         "x-idempotency": false,
         "responses": {
@@ -37065,8 +37142,8 @@
           "申请"
         ],
         "summary": "具名终止当前审批轮次",
-        "description": "同租户管理员确认当前在审根轮次、申请版本和明确原因，终止运行或暂停中的原生实例。根轮次和未完成子审批进入 CANCELLED，已完成的审批意见及原快照保持。原原因只保存在根轮次与根审计，子申请记录系统联动。费用与采购占用按既有规则释放；外部结果未知时继续对账，不推断已释放。引擎、结论、占用、审计、通知及 Webhook outbox 同事务，失败全部回滚。原请求回放仍核对当前管理员身份。终止后不能恢复或重提。禁止查询参数。",
-        "x-access": "同租户 ADMIN；精确当前在审根轮次，允许 RUNNING 或 PAUSED。",
+        "description": "同租户管理员确认当前在审根轮次、申请版本和明确原因，终止运行或暂停中的原生实例；原生实例已不存在的历史申请只收尾业务状态。根轮次和未完成子审批进入 CANCELLED，已完成的审批意见及原快照保持。原原因只保存在根轮次与根审计，子申请记录系统联动。费用与采购占用按既有规则释放；外部结果未知时继续对账，不推断已释放。引擎、结论、占用、审计、通知及 Webhook outbox 同事务，失败全部回滚。原请求回放仍核对当前管理员身份。终止后不能恢复或重提。禁止查询参数。",
+        "x-access": "同租户 ADMIN；精确当前在审根轮次，允许 RUNNING、PAUSED，以及实例已不存在的 UNAVAILABLE。",
         "x-idempotency": true,
         "responses": {
           "200": {
@@ -37236,6 +37313,428 @@
               "example": {
                 "expectedVersion": 3,
                 "reason": "维护完成，接续原审批任务"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/applications/{id}/rounds/{roundNo}/runtime/tasks": {
+      "get": {
+        "operationId": "roundPendingTasks",
+        "tags": [
+          "申请"
+        ],
+        "summary": "读取本轮未完成待办的责任人",
+        "description": "管理员核对本轮未完成待办、直接责任人和当前仍有效的可办理人员，不返回表单内容。effectiveApprovers 为空表示这张待办已无人可以处理，需要改派。禁止查询参数。",
+        "x-access": "同租户 ADMIN；精确当前在审轮次。",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReassignableTask"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "禁止缓存当前待办责任。"
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足，或 OIDC 会话 CSRF 验证失败（CSRF_INVALID，保留原幂等键后恢复会话）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源标识",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "roundNo",
+            "in": "path",
+            "required": true,
+            "description": "已提交轮次；不接受查询参数",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/applications/{id}/rounds/{roundNo}/runtime/tasks/{taskId}/targets": {
+      "get": {
+        "operationId": "taskReassignmentTargets",
+        "tags": [
+          "申请"
+        ],
+        "summary": "读取可改派的有效审批人",
+        "description": "按执行改派时的同一套规则返回可选账号：排除当前管理员、当前责任人、职责冲突人员，以及同一会签节点已承担责任或已同意的人员。项目审批名单固定时返回空数组。禁止查询参数。",
+        "x-access": "同租户 ADMIN；精确当前在审轮次。",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "禁止缓存当前待办责任。"
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足，或 OIDC 会话 CSRF 验证失败（CSRF_INVALID，保留原幂等键后恢复会话）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源标识",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "roundNo",
+            "in": "path",
+            "required": true,
+            "description": "已提交轮次；不接受查询参数",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "description": "本轮未完成待办标识",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/applications/{id}/rounds/{roundNo}/runtime/tasks/{taskId}/reassign": {
+      "post": {
+        "operationId": "reassignPendingTask",
+        "tags": [
+          "申请"
+        ],
+        "summary": "管理员改派在途待办",
+        "description": "原审批人离岗或无法办理时，管理员填写原因，把待办改派给其他有效审批人。改派不产生审批意见，不改变期限、会签分母和已有意见；未完成的委派随之结束。会签待办替换该成员的审批责任，任一、比例和全员会签均适用。目标仍须满足原节点的职责分离规则，管理员不能改派给自己。暂停中的轮次须先恢复。引擎任务、申请版本、REASSIGN 审计、站内通知与 Webhook outbox 同事务，失败全部回滚。幂等回放仍核对当前管理员身份。禁止查询参数。",
+        "x-access": "同租户 ADMIN；精确当前在审轮次的未完成待办。",
+        "x-idempotency": true,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskReassignmentReceipt"
+                }
+              }
+            },
+            "headers": {
+              "Idempotency-Replayed": {
+                "description": "true 为原成功响应回放；false 为本次执行。",
+                "schema": {
+                  "type": "boolean"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "禁止缓存改派回执。"
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足，或 OIDC 会话 CSRF 验证失败（CSRF_INVALID，保留原幂等键后恢复会话）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突、定义绑定冲突、委派状态冲突或幂等键复用/过期",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域规则、表单、流程图或状态校验不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "依赖暂不可用；本次改派、审计和通知已回滚。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "资源标识",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "roundNo",
+            "in": "path",
+            "required": true,
+            "description": "已提交轮次；不接受查询参数",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "description": "本轮未完成待办标识",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "每个新写入唯一。同一租户内绑定账号、角色、方法、路径、原始查询与正文；网络结果不明时使用原请求逐字节重试。成功响应保存 24 小时，过期拒绝重放，不重新执行。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          },
+          {
+            "name": "X-CSRF-TOKEN",
+            "in": "header",
+            "required": false,
+            "description": "OIDC 模式必填；由 GET /api/v1/auth/options 取得，演示 Bearer 模式不需要。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-AgentFlow-Actor",
+            "in": "header",
+            "required": false,
+            "description": "OIDC 模式必填；URL 编码的 JSON 数组 [tenantId,userId]，对应本页面已确认的身份。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskReassignmentInput"
               }
             }
           }
@@ -61033,11 +61532,13 @@
         "properties": {
           "businessNo": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 128
           },
           "processKey": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 128
           },
           "definitionVersion": {
             "type": "integer",
@@ -61343,7 +61844,8 @@
             "anyOf": [
               {
                 "type": "string",
-                "description": "RETURN、REJECT、RESOLVE 要求非空意见。"
+                "description": "RETURN、REJECT、RESOLVE 要求非空意见。",
+                "maxLength": 2000
               },
               {
                 "type": "null"
@@ -61354,7 +61856,8 @@
             "anyOf": [
               {
                 "type": "string",
-                "description": "TRANSFER、DELEGATE 必须是接收人接口返回的其他账号。"
+                "description": "TRANSFER、DELEGATE 必须是接收人接口返回的其他账号。",
+                "maxLength": 128
               },
               {
                 "type": "null"
@@ -64373,6 +64876,10 @@
           "providerLogoutUrl": {
             "type": "string",
             "description": "可选同源企业退出 POST 入口，仅身份服务支持时返回"
+          },
+          "sessionRefreshUrl": {
+            "type": "string",
+            "description": "可选同源续期 POST 入口，仅部署启用会话续期时返回"
           }
         }
       },
@@ -82351,6 +82858,10 @@
           },
           "canTerminate": {
             "type": "boolean"
+          },
+          "canReassign": {
+            "type": "boolean",
+            "description": "同租户管理员可改派当前轮次的在途待办；子申请同样适用。"
           }
         },
         "required": [
@@ -82360,7 +82871,8 @@
           "state",
           "canPause",
           "canResume",
-          "canTerminate"
+          "canTerminate",
+          "canReassign"
         ]
       },
       "InstanceControlInput": {
@@ -100263,6 +100775,157 @@
           "selectedPatchIds"
         ],
         "additionalProperties": false
+      },
+      "ReassignableTask": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "nodeId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "nodeName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "assignee": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "直接责任人；候选待办未领取时没有该值。"
+          },
+          "effectiveApprovers": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "当前仍有效的可办理人员；为空表示无人可以处理。"
+          },
+          "countersign": {
+            "type": "boolean"
+          },
+          "reassignable": {
+            "type": "boolean",
+            "description": "项目审批名单由提交依据固定时为 false。"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dueAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "taskId",
+          "nodeId",
+          "effectiveApprovers",
+          "countersign",
+          "reassignable",
+          "createdAt"
+        ]
+      },
+      "TaskReassignmentInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "targetUser": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": ".*\\S.*"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": ".*\\S.*"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "targetUser",
+          "reason",
+          "expectedVersion"
+        ]
+      },
+      "TaskReassignmentReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "applicationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "roundNo": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "applicationVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "previousAssignee": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "原候选待办没有直接责任人时可省略。"
+          },
+          "assignee": {
+            "type": "string",
+            "minLength": 1
+          },
+          "auditEventId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "taskId",
+          "applicationId",
+          "roundNo",
+          "applicationVersion",
+          "assignee",
+          "auditEventId"
+        ]
+      },
+      "EnterpriseSession": {
+        "type": "object",
+        "required": [
+          "actor",
+          "expiresAt"
+        ],
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "当前企业会话的到期时间；仍受会话空闲超时约束。"
+          }
+        }
       }
     }
   }

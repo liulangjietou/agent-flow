@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -55,6 +56,6 @@ public class TaskController {
      * 任务动作请求。
      * @author owlzhangfq@gmail.com
      */
-    public record TaskActionRequest(@NotBlank String action, String comment, String targetUser,
+    public record TaskActionRequest(@NotBlank String action, @Size(max = 2000) String comment, @Size(max = 128) String targetUser,
                                     @NotNull Long expectedVersion, UUID proxyId) { }
 }

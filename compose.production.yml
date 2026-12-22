@@ -39,6 +39,7 @@ services:
       AGENTFLOW_OIDC_CLIENT_ID: ${AGENTFLOW_OIDC_CLIENT_ID:?Set the registered OIDC client}
       AGENTFLOW_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
       AGENTFLOW_OIDC_BACKCHANNEL_LOGOUT: ${AGENTFLOW_OIDC_BACKCHANNEL_LOGOUT:-false}
+      AGENTFLOW_OIDC_SESSION_REFRESH: ${AGENTFLOW_OIDC_SESSION_REFRESH:-false}
     secrets:
       - database_password
       - database_ca

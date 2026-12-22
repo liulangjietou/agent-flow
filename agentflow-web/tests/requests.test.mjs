@@ -410,3 +410,22 @@ test('摘要生成及复核响应丢失后保留已选择来源、目标指纹�
     assert.equal(writeRequests.pending().length, 0)
   }
 })
+
+for (const [status, code, message, phrase, absent] of [
+  [422, 'BUSINESS_NO_EXISTS', 'Business number already exists', '更换单号', 'already'],
+  [400, 'INVALID_REQUEST', 'title:size must be between 0 and 256', '长度', 'must be'],
+  [409, 'BUDGET_TARGET_CHANGED', 'Budget target changed', '刷新后重试', 'Budget target'],
+  [422, 'SOME_RULE', '服务端给出的中文说明', '服务端给出的中文说明', 'SOME_RULE'],
+  [500, 'INTERNAL_ERROR', 'Unexpected server error; report the traceId to the administrator', '追踪号 trace-1', 'Unexpected'],
+  [503, 'DEPENDENCY_UNAVAILABLE', 'A required dependency is unavailable', '稍后重试', 'required']
+]) {
+  test(`${code} 不把英文服务端说明直接展示给用户`, async () => {
+    globalThis.fetch = async () => Response.json({ code, message, traceId: 'trace-1' }, { status })
+    await assert.rejects(api.applications(), error => error.code === code && error.message.includes(phrase) && !error.message.includes(absent))
+  })
+}
+
+test('追踪号格式异常时不展示', async () => {
+  globalThis.fetch = async () => Response.json({ code: 'INTERNAL_ERROR', message: 'x', traceId: '<b>bad</b>' }, { status: 500 })
+  await assert.rejects(api.applications(), error => error.message.includes('INTERNAL_ERROR') && !error.message.includes('bad'))
+})

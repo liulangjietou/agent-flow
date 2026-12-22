@@ -125,6 +125,11 @@ public class ApprovalNotificationService {
         pending(application, actor, Kind.TASK_PENDING, task -> targetTaskId.equals(task.taskId()));
     }
 
+    /** 改派提醒新的责任人；原责任人可能已经离岗，不再向其发送待办。 */
+    public void reassigned(Application application, String actor, String taskId) {
+        pending(application, actor, Kind.TASK_TRANSFERRED, task -> taskId.equals(task.taskId()));
+    }
+
     /** 减签通知保留原任务入口，不复制原因、名单或表单，也不授予新的读取权限。 */
     public void countersignRemoved(Application application, String actor, String targetUser, String targetTaskId, String nodeName,
                                   List<TaskAudiencePort.Audience> previous) {

@@ -1,4 +1,5 @@
 import { agentPath, readExpenseAgent, readAgentPreview, validateAgentMutation, readHandlingReads, validateReadRecovery, type AgentScope, type AgentPreview, type ExpenseAgentView } from './expenseAgent.js'
+import type { EnterpriseSession } from './sessionRefresh'
 import { handlingPath, readHandlingTasks, validateHandlingReceipt, readAgentUsage, type HandlingTask, type HandlingStart, type HandlingInspect, type HandlingReceipt } from './expenseHandling.js'
 import { readProjectOwners } from './expenseProjectApproval.js'
 import { readPriorRequestPage, readPriorAssessments } from './expensePriorControl.js'
@@ -42,6 +43,7 @@ import type { AssistRunDetail, AssistRunFilter, AssistRunPage, AssistInputOption
 import type { WebhookFilters, WebhookPage, WebhookTarget, WebhookDetail, WebhookItem, WebhookOverview, WebhookOverviewFilters } from './webhooks'
 import type { RoundDiagram } from './roundDiagram'
 import { validateTimerReceipt, type TimerView, type TimerRetryInput, type TimerReceipt } from './timerWaits.js'
+import { validateReassignmentReceipt, type TaskReassignmentInput, type TaskReassignmentReceipt } from './taskReassignment.js'
 import { validateInstanceReceipt, type InstanceControlAction, type InstanceControlInput, type InstanceControlView } from './instanceControl.js'
 import type { AuditSearchFilters, AuditSearchPage } from './auditSearch'
 import type { ApplicationSearchFilters, ApplicationSearchPage } from './applicationSearch'
@@ -88,7 +90,7 @@ import type { PlanItem, PlanDetail, PlanCreate, PlanRevise, PlanReceipt, PlanVer
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api/v1'
 
 /** 登录方式由部署配置决定，防伪令牌只保留在内存。@author owlzhangfq@gmail.com */
-export interface AuthOptions { mode: 'DEMO' | 'OIDC' | 'UNCONFIGURED'; loginUrl?: string; csrfHeader?: string; csrfToken?: string; csrfParameter?: string; providerLogoutUrl?: string }
+export interface AuthOptions { mode: 'DEMO' | 'OIDC' | 'UNCONFIGURED'; loginUrl?: string; csrfHeader?: string; csrfToken?: string; csrfParameter?: string; providerLogoutUrl?: string; sessionRefreshUrl?: string }
 const AUTH_OPTIONS_TIMEOUT_MS = 10_000
 let authentication: AuthOptions | null = null
 let requestActor: Pick<Actor, 'tenantId' | 'userId'> | null = null
@@ -370,6 +372,20 @@ function historyQuery(query: object) {
   return params.size ? '?' + params.toString() : ''
 }
 
+/** 未单独配置文案的错误按状态给出中文处理建议；保留错误码，服务端故障附追踪号，便于管理员定位。@author owlzhangfq@gmail.com */
+function readableFailure(status: number, code: string, message: string, traceId?: string): string {
+  const trace = traceId && /^[\w-]{1,128}$/.test(traceId) ? `，追踪号 ${traceId}` : ''
+  if (status >= 500) return `${status === 503 ? '服务暂时不可用，请稍后重试' : '系统处理失败，操作结果请以刷新后的数据为准'}。如需协助，请向管理员提供错误码 ${code}${trace}。`
+  // 服务端已给出中文说明时直接采用。
+  if (/[\u4e00-\u9fff]/.test(message)) return message
+  const advice = status === 409 ? '数据或状态已经变化，请刷新后重试'
+    : status === 403 ? '当前账号没有执行此操作的权限'
+      : status === 404 ? '记录不存在或当前账号无权查看'
+        : status === 413 ? '提交内容过大，请精简后重试'
+          : code === 'INVALID_REQUEST' ? '提交内容未通过校验，请检查必填项和长度' : '填写内容或当前状态不符合要求，请核对后重试'
+  return `${advice}（${code}${trace}）。`
+}
+
 async function request<T>(path: string, init: RequestInit = {}, format: 'json' | 'xlsx' | 'binary' | 'zip' = 'json'): Promise<T> {
   const headers = new Headers(init.headers)
   if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
@@ -392,9 +408,17 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
     let message = `请求失败（${response.status}）`
     let code = 'HTTP_ERROR'
     let details: ApiError['details']
-    try { const body = await response.json() as { message?: string; code?: string; details?: ApiError['details'] }; message = body.message ?? message; code = body.code ?? code; details = body.details } catch { /* 已收到明确状态码，保留错误分类。 */ }
+    let traceId: string | undefined
+    try { const body = await response.json() as { message?: string; code?: string; details?: ApiError['details']; traceId?: string }; message = body.message ?? message; code = body.code ?? code; details = body.details; traceId = body.traceId } catch { /* 已收到明确状态码，保留错误分类。 */ }
     const messages: Record<string, string> = {
       NOT_FOUND: '记录不存在或当前账号无权查看，请刷新列表或返回原入口。',
+      BUSINESS_NO_EXISTS: '此业务单号已被使用，请更换单号后重试。',
+      DOMAIN_RULE_VIOLATION: '当前申请状态不支持此操作，请刷新后核对。',
+      INVALID_DEFINITION: '流程配置未通过校验，请按提示修改后重试。',
+      PROCESS_DEFINITION_NOT_FOUND: '流程版本不存在或尚未发布，请重新选择流程。',
+      DEFINITION_NOT_PUBLISHED: '此流程版本尚未发布，请重新选择流程。',
+      REQUEST_BODY_TOO_LARGE: '提交内容过大，请精简后重试。',
+      DEPENDENCY_UNAVAILABLE: '系统依赖的服务暂时不可用，请稍后重试。',
       ATTACHMENT_NOT_READY: '附件尚未上传完成，请恢复上传后再提交。',
       ATTACHMENT_TOO_LARGE: '文件超过当前部署的大小上限，请选择其他文件。',
       ATTACHMENT_QUOTA_EXCEEDED: '本申请累计上传已达到限制，请联系管理员核对存储配置。移除引用不会释放历史文件占用。',
@@ -402,6 +426,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       ATTACHMENT_STORAGE_UNAVAILABLE: '附件存储未配置或暂时不可用，请联系管理员。',
       ATTACHMENT_INTEGRITY_FAILED: '文件缺失或完整性校验失败，未提供下载。请联系管理员核对备份和存储。',
       INVALID_ATTACHMENT_REFERENCE: '附件不属于本申请的这个字段，请重新上传。',
+      SESSION_REFRESH_UNAVAILABLE: '当前登录无法自动续期，请在到期前保存内容并重新登录。',
       CSRF_INVALID: '会话验证信息已失效，请刷新登录状态后恢复原操作。',
       AUDIT_EXPORT_LIMIT_EXCEEDED: '匹配操作超过 10,000 条，请按操作日期、账号或关联申请缩小筛选后再导出。未生成截断文件。',
       AUDIT_EXPORT_BUSY: '服务正在生成另一份审计导出，请稍后重试。',
@@ -432,6 +457,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       NOTIFICATION_CONSENT_REVOKED: '当前收件资格或原通知偏好已失效，不能重试旧提醒。',
       NOTIFICATION_BINDING_UNAVAILABLE: '原收件绑定不可用或已经变更，不能把旧提醒改投新地址。',
       NOTIFICATION_DUPLICATE_ACK_REQUIRED: '接收方可能已经收到，请明确确认可能重复后再重试。',
+      INSTANCE_PAUSED: '本轮审批已暂停，请管理员恢复后再操作。',
       COUNTERSIGN_ASSIGNMENT_FIXED: '会签任务不能转交、释放或重新领取；可委派协助后回交，或使用独立加减签入口。',
       APPROVAL_PATH_REQUIRED: '按当前填写内容，此流程不经任何审批就会结束，申请未提交。请联系流程管理员补齐审批步骤并发布新版本。',
       COUNTERSIGN_NO_MEMBERS: '会签节点当前没有有效审批人，本次操作未生效，请联系管理员补齐审批名单。',
@@ -496,7 +522,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
     if (authentication?.mode === 'OIDC' && (response.status === 401 || code === 'CSRF_INVALID') && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('agentflow:authentication-required'))
     }
-    throw { status: response.status, code, message: messages[code] ?? message, details } satisfies ApiError
+    throw { status: response.status, code, message: messages[code] ?? readableFailure(response.status, code, message, traceId), details } satisfies ApiError
   }
   try {
     if (format === 'zip') {
@@ -624,6 +650,8 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
   if (membership) validateCountersignReceipt(result as CountersignReceipt, decodeURIComponent(membership[1]!), JSON.parse(operation.body!) as CountersignInput)
   const timer = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/timers\/([^/?]+)\/retry$/.exec(operation.path)
   if (timer) validateTimerReceipt(result as TimerReceipt, decodeURIComponent(timer[1]!), Number(timer[2]), decodeURIComponent(timer[3]!), JSON.parse(operation.body!) as TimerRetryInput)
+  const reassignment = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/runtime\/tasks\/([^/?]+)\/reassign$/.exec(operation.path)
+  if (reassignment) validateReassignmentReceipt(result, decodeURIComponent(reassignment[1]!), Number(reassignment[2]), decodeURIComponent(reassignment[3]!), JSON.parse(operation.body!) as TaskReassignmentInput)
   const instance = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/runtime\/(pause|resume|terminate)$/.exec(operation.path)
   if (instance) validateInstanceReceipt(result as InstanceControlView, decodeURIComponent(instance[1]!), Number(instance[2]), instance[3] as InstanceControlAction, JSON.parse(operation.body!) as InstanceControlInput)
   if (/^\/applications\/[^/?]+\/draft-assist-runs(?:\/[^/?]+\/review)?$/.test(operation.path)) validateDraftReceipt(result, operation.path, operation.body!)
@@ -691,6 +719,9 @@ export const api = {
   eventInboxHistory: (id: string, beforeVersion: number | undefined, signal: AbortSignal) => request<EventInboxHistory>(`/integrations/events/${encodeURIComponent(id)}/history` + historyQuery({ limit: 25, beforeVersion }), { signal, cache: 'no-store' }).then(value => readEventInboxHistory(value, id, beforeVersion)),
   retryEvent: (id: string, input: EventRetryInput) => write<EventInboxItem>(`/integrations/events/${encodeURIComponent(id)}/retry`, 'POST', '重新处理原事件', input),
   eventWaits: (id: string, round: number, signal: AbortSignal) => request<EventWaitView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/event-waits`, { signal, cache: 'no-store' }).then(value => readEventWaits(value, id, round)),
+  reassignableTasks: (id: string, round: number, signal: AbortSignal) => request<unknown>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime/tasks`, { signal, cache: 'no-store' }),
+  reassignmentTargets: (id: string, round: number, taskId: string, signal: AbortSignal) => request<unknown>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime/tasks/${encodeURIComponent(taskId)}/targets`, { signal, cache: 'no-store' }),
+  reassignTask: (id: string, round: number, taskId: string, input: TaskReassignmentInput) => write<TaskReassignmentReceipt>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime/tasks/${encodeURIComponent(taskId)}/reassign`, 'POST', '改派在途待办', input),
   instanceControl: (id: string, round: number, signal: AbortSignal) => request<InstanceControlView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime`, { signal, cache: 'no-store' }),
   controlInstance: (id: string, round: number, action: InstanceControlAction, input: InstanceControlInput) => write<InstanceControlView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime/${action}`, 'POST', action === 'pause' ? '暂停本轮审批' : action === 'resume' ? '恢复本轮审批' : '终止本轮审批', input),
   timerWaits: (id: string, round: number, signal: AbortSignal) => request<TimerView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/timers`, { signal, cache: 'no-store' }),
@@ -898,7 +929,8 @@ export const api = {
         || options.mode === 'OIDC' && (options.loginUrl !== '/api/v1/auth/oidc/authorize/enterprise'
           || options.csrfHeader !== 'X-CSRF-TOKEN' || !options.csrfToken || API_BASE !== '/api/v1'
           || options.providerLogoutUrl != null && (options.providerLogoutUrl !== '/api/v1/auth/oidc/logout/enterprise'
-            || options.csrfParameter !== '_csrf'))) {
+            || options.csrfParameter !== '_csrf')
+          || options.sessionRefreshUrl != null && options.sessionRefreshUrl !== '/api/v1/auth/session/refresh')) {
       throw { status: 0, code: 'AUTH_CONFIGURATION_INVALID', message: '登录配置无效，企业登录需要使用同源入口，请联系管理员。' } satisfies ApiError
     }
     authentication = options
@@ -983,6 +1015,15 @@ export const api = {
   applicationAudit: (id: string, query: HistoryQuery = {}) => request<HistoryPage>('/applications/' + encodeURIComponent(id) + '/audit' + historyQuery(query)),
   login: (body: { tenantId: string; username: string; password: string }) => request<{ token: string; user: Actor }>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   me: () => request<{ actor: Actor }>('/auth/me'),
+  refreshSession: async () => {
+    const expected = requestActor
+    const session = await request<EnterpriseSession>('/auth/session/refresh', { method: 'POST', cache: 'no-store' })
+    if (!expected || session?.actor?.tenantId !== expected.tenantId || session.actor.userId !== expected.userId || !Array.isArray(session.actor.roles)
+        || typeof session.expiresAt !== 'string' || !Number.isFinite(Date.parse(session.expiresAt))) {
+      throw { status: 0, code: 'INVALID_RESPONSE', message: '会话续期结果无法核对，当前登录仍按原到期时间有效。' } satisfies ApiError
+    }
+    return session
+  },
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   prepareProviderLogout: async () => {
     const original = requestActor

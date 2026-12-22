@@ -86,7 +86,7 @@ onUnmounted(cancel)
         <p v-else-if="!recipients.users.length" class="task-action-help">当前没有其他可接收任务的审批账号。</p>
         <label v-else>接收人<select v-model="target" :disabled="locked" required><option value="" disabled>请选择审批账号</option><option v-for="user in recipients.users" :key="user" :value="user">{{ user }}</option></select></label>
       </template>
-      <label>{{ pending === 'APPROVE' ? '批准意见（选填）' : pending === 'RETURN' ? '退回原因（必填）' : pending === 'REJECT' ? '驳回原因（必填）' : pending === 'RESOLVE' ? '处理意见（必填）' : '处理说明（选填）' }}<textarea ref="opinionInput" v-model="comment" :disabled="locked" :required="needsComment(pending)" rows="3" /></label>
+      <label>{{ pending === 'APPROVE' ? '批准意见（选填）' : pending === 'RETURN' ? '退回原因（必填）' : pending === 'REJECT' ? '驳回原因（必填）' : pending === 'RESOLVE' ? '处理意见（必填）' : '处理说明（选填）' }}<textarea ref="opinionInput" v-model="comment" :disabled="locked" :required="needsComment(pending)" rows="3" maxlength="2000" /></label>
       <p v-if="error" role="alert" class="recipient-error">{{ error }}</p>
       <div class="form-actions"><button type="button" class="secondary" :disabled="locked" @click="cancelForm">取消</button><button class="primary" :disabled="locked || recipients.loading || !!recipients.error || (needsRecipient(pending) && !target)">{{ locked ? '提交中…' : pending === 'RESOLVE' ? '确认回交给 ' + task.owner : '确认' + taskActionLabels[pending] }}</button></div>
     </form>

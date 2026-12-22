@@ -9,6 +9,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import io.agentflow.common.CurrentActor;
+import org.springframework.http.ResponseEntity;
+import io.agentflow.common.ErrorCode;
+import io.agentflow.common.DomainException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,16 +31,18 @@ public class AuthController {
     private final OidcProperties oidc;
     private final boolean demoEnabled;
     private final ObjectProvider<ClientRegistrationRepository> clients;
+    private final ObjectProvider<OidcSessionRefresher> refresher;
 
     /** 创建控制器。 */
     public AuthController(AuthService authService, CurrentActor currentActor, OidcProperties oidc,
-                          ObjectProvider<ClientRegistrationRepository> clients,
+                          ObjectProvider<ClientRegistrationRepository> clients, ObjectProvider<OidcSessionRefresher> refresher,
                           @Value("${agentflow.auth.demo-enabled:false}") boolean demoEnabled) {
         this.authService = authService;
         this.currentActor = currentActor;
         this.oidc = oidc;
         this.demoEnabled = demoEnabled;
         this.clients = clients;
+        this.refresher = refresher;
     }
 
     /** 前端按服务端实际配置展示登录入口；CSRF 令牌只供当前同源会话使用。 */
@@ -49,7 +54,8 @@ public class AuthController {
                 oidc.enabled() ? OidcClientConfiguration.AUTHORIZATION_BASE + "/" + OidcClientConfiguration.REGISTRATION_ID : null,
                 csrf == null ? null : csrf.getHeaderName(), csrf == null ? null : csrf.getToken(),
                 csrf == null ? null : csrf.getParameterName(),
-                oidc.enabled() && OidcProviderLogoutFilter.available(clients.getIfAvailable()) ? OidcProviderLogoutFilter.PATH : null);
+                oidc.enabled() && OidcProviderLogoutFilter.available(clients.getIfAvailable()) ? OidcProviderLogoutFilter.PATH : null,
+                refresher.getIfAvailable() == null ? null : OidcSessionRefresher.PATH);
     }
 
     /** 登录。 */
@@ -63,6 +69,14 @@ public class AuthController {
     @GetMapping("/me")
     public AuthService.LoginResult me() {
         return new AuthService.LoginResult(null, currentActor.actor());
+    }
+
+    /** 临近到期时续期当前企业会话；未到续期窗口只返回现有到期时间。 */
+    @PostMapping("/session/refresh")
+    public ResponseEntity<OidcSessionRefresher.SessionView> refresh(HttpServletRequest request) {
+        var available = refresher.getIfAvailable();
+        if (available == null) throw new DomainException(ErrorCode.SESSION_REFRESH_UNAVAILABLE, "Session refresh is not enabled");
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(available.refresh(request));
     }
 
     /** 注销。 */
@@ -90,5 +104,5 @@ public class AuthController {
      * @author owlzhangfq@gmail.com
      */
     public record AuthOptions(String mode, String loginUrl, String csrfHeader, String csrfToken,
-                              String csrfParameter, String providerLogoutUrl) { }
+                              String csrfParameter, String providerLogoutUrl, String sessionRefreshUrl) { }
 }
