@@ -14,6 +14,7 @@ import java.util.List;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static io.agentflow.definition.DefinitionModels.DefinitionDraft;
 import static io.agentflow.definition.DefinitionModels.Graph;
@@ -83,9 +84,12 @@ public class DefinitionApplicationService {
         List<String> errors = validator.validate(graph, formSchema, processKey);
         if (!errors.isEmpty()) return new Validation(errors, List.of());
         var diagnostics = coverage.analyze(graph, formSchema);
+        // 申请只能由审批动作批准；没有人工审批的完成路径会让实例结束而申请停在审批中，因此不能发布。
+        var unapprovedEnds = DefinitionApprovalPaths.endsWithoutApproval(graph).stream()
+                .map(end -> ErrorCode.APPROVAL_PATH_REQUIRED.name() + ":" + end);
         var routingErrors = diagnostics.stream().filter(issue -> issue.severity() == BranchCoverageAnalyzer.Severity.ERROR)
-                .map(issue -> issue.code().name() + ":" + issue.gatewayId()).distinct().toList();
-        return new Validation(routingErrors, diagnostics);
+                .map(issue -> issue.code().name() + ":" + issue.gatewayId()).distinct();
+        return new Validation(Stream.concat(unapprovedEnds, routingErrors).toList(), diagnostics);
     }
 
     /** 发布检查在纯领域结果之外核对当前租户审批人、固定日历修订及事件契约。 */

@@ -92,6 +92,7 @@ class BudgetAdjustmentWorkflowTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired OrganizationService organization;
     @Autowired DefinitionApplicationService definitions;
+    @Autowired org.springframework.context.ApplicationContext context;
     @Autowired ApplicationRepository applications;
     @Autowired BudgetAdjustmentRepository requests;
     @Autowired TaskService tasks;
@@ -430,6 +431,8 @@ class BudgetAdjustmentWorkflowTest {
                 null, null, null, null, null, null, true, access), new FormSchema.Field("amount", "本次付款额", FormSchema.FieldType.NUMBER, true, null, null, null, null, null),
                 new FormSchema.Field("currency", "本位币", FormSchema.FieldType.TEXT, true, null, null, null, null, null)));
         var draft = definitions.create("demo", "budget-adjustment-test-" + UUID.randomUUID(), "预算调整合成流程", graph, schema, null);
+        // 无人工路径的流程已不能发布，只能由历史版本触发提交侧的保护。
+        if (noHuman) return io.agentflow.support.LegacyDefinitions.publish(context, draft);
         return definitions.publish(admin, draft.id(), draft.revision(), "预算调整验收");
     }
     private String normal(String operation, JsonNode request) {

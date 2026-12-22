@@ -121,6 +121,7 @@ const ruleLabels: Record<string, string> = {
   PARALLEL_MERGE_REQUIRES_GATEWAY: '并行分支必须先经并行网关汇合，再进入共同的后续节点',
   PARALLEL_JOIN_REQUIRED: '并行分支结束前必须先汇合',
   PARALLEL_BRANCH_CONDITION_REQUIRES_GATEWAY: '并行区域内的条件判断必须通过条件网关，避免丢失待汇合分支',
+  APPROVAL_PATH_REQUIRED: '此结束路径不经过任何人工审批，请在到达结束节点前加入审批步骤',
   BRANCH_COVERAGE_GAP: '数字条件存在未覆盖输入，发布前请补齐条件或设置默认分支',
   CONDITION_MEMBERSHIP_REQUIRES_SCHEMA: '属于判断需要绑定包含单选字段的表单',
   DUPLICATE_NODE: '节点标识重复', DUPLICATE_EDGE: '连线标识重复', EDGE_NODE_NOT_FOUND: '连线引用了不存在的节点',
