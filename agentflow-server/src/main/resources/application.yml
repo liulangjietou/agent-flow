@@ -32,6 +32,9 @@ flowable:
   process-definition-location-prefix: classpath:/processes/
 
 agentflow:
+  urge:
+    # 同一申请两次催办的最短间隔，ISO-8601 时长。
+    interval: ${AGENTFLOW_URGE_INTERVAL:PT1H}
   notifications:
     proxy-reminders-enabled: ${AGENTFLOW_PROXY_REMINDERS_ENABLED:true}
     delivery-worker-enabled: ${AGENTFLOW_NOTIFICATION_DELIVERY_WORKER_ENABLED:false}

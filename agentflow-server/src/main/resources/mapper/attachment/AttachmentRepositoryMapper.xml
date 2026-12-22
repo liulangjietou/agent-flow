@@ -28,4 +28,10 @@
     <select id="frozen" resultType="Integer">
         SELECT COUNT(*) FROM approval_attachment_round WHERE tenant_id=#{tenantId} AND application_id=#{applicationId} AND round_no=#{round} AND field_path=#{fieldPath} AND attachment_id=#{id}
     </select>
+    <select id="findAll" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT * FROM approval_attachment WHERE tenant_id=#{tenant} AND application_id=#{application} ORDER BY id
+    </select>
+    <delete id="deleteAll">
+        DELETE FROM approval_attachment WHERE tenant_id=#{tenant} AND application_id=#{application}
+    </delete>
 </mapper>

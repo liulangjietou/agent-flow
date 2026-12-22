@@ -237,7 +237,7 @@ export interface WorkspaceQuery { view?: 'started' | 'drafts'; q?: string; statu
 /** 消息保留发生时摘要；访问申请与任务仍需实时授权。@author owlzhangfq@gmail.com */
 export interface InboxMessage {
   id: string; applicationId: string; title: string; businessNo: string; actor: string; roundNo: number
-  kind: 'SUPPLIER_PAYABLE_RESULT' | 'SUPPLIER_PAYABLE_ATTENTION' | 'EXPENSE_PARTIAL_ADJUSTMENT_RESULT' | 'EXPENSE_PARTIAL_ADJUSTMENT_ATTENTION' | 'EXPENSE_ADJUSTMENT_RESULT' | 'EXPENSE_ADJUSTMENT_ATTENTION' | 'DISBURSEMENT_RETURN_RESULT' | 'DISBURSEMENT_RETURN_ATTENTION' | 'REPAYMENT_RESULT' | 'REPAYMENT_ATTENTION' | 'REPAYMENT_REVIEW_RESULT' | 'REPAYMENT_REVIEW_ATTENTION' | 'BUDGET_ADJUSTMENT_RESULT' | 'BUDGET_ADJUSTMENT_ATTENTION' | 'EXPENSE_RETURN_RESULT' | 'EXPENSE_RETURN_ATTENTION' | 'SUPPLIER_RETURN_RESULT' | 'SUPPLIER_RETURN_ATTENTION' | 'SUPPLIER_ADJUSTMENT_RESULT' | 'SUPPLIER_ADJUSTMENT_ATTENTION' | 'SUPPLIER_SETTLEMENT_RESULT' | 'SUPPLIER_SETTLEMENT_ATTENTION' | 'REVERSAL_RESULT' | 'REVERSAL_ATTENTION' | 'REVERSAL_CHECK_RESULT' | 'REVERSAL_CHECK_ATTENTION' | 'EXPENSE_SETTLEMENT_RESULT' | 'EXPENSE_SETTLEMENT_ATTENTION' | 'BUDGET_RESULT' | 'BUDGET_ATTENTION' | 'VOUCHER_RESULT' | 'VOUCHER_ATTENTION' | 'SUPPLIER_PAYMENT_RESULT' | 'SUPPLIER_PAYMENT_ATTENTION' | 'PAYMENT_RESULT' | 'PAYMENT_ATTENTION' | 'ADVANCE_OVERDUE' | 'TASK_ESCALATED' | 'COMMENT_MENTIONED' | 'APPLICATION_SUBMITTED' | 'TASK_PENDING' | 'APPLICATION_RETURNED' | 'APPLICATION_REJECTED' | 'APPLICATION_APPROVED' | 'APPLICATION_REVOKED' | 'APPLICATION_WITHDRAWN' | 'APPLICATION_CANCELLED' | 'TASK_TRANSFERRED' | 'TASK_DELEGATED' | 'TASK_RESOLVED' | 'TASK_OVERDUE' | 'APPLICATION_COPIED' | 'EXPENSE_ADJUSTED' | 'TASK_COUNTERSIGN_REMOVED' | 'TASK_COUNTERSIGN_COMPLETED' | 'APPLICATION_PAUSED' | 'APPLICATION_RESUMED'
+  kind: 'SUPPLIER_PAYABLE_RESULT' | 'SUPPLIER_PAYABLE_ATTENTION' | 'EXPENSE_PARTIAL_ADJUSTMENT_RESULT' | 'EXPENSE_PARTIAL_ADJUSTMENT_ATTENTION' | 'EXPENSE_ADJUSTMENT_RESULT' | 'EXPENSE_ADJUSTMENT_ATTENTION' | 'DISBURSEMENT_RETURN_RESULT' | 'DISBURSEMENT_RETURN_ATTENTION' | 'REPAYMENT_RESULT' | 'REPAYMENT_ATTENTION' | 'REPAYMENT_REVIEW_RESULT' | 'REPAYMENT_REVIEW_ATTENTION' | 'BUDGET_ADJUSTMENT_RESULT' | 'BUDGET_ADJUSTMENT_ATTENTION' | 'EXPENSE_RETURN_RESULT' | 'EXPENSE_RETURN_ATTENTION' | 'SUPPLIER_RETURN_RESULT' | 'SUPPLIER_RETURN_ATTENTION' | 'SUPPLIER_ADJUSTMENT_RESULT' | 'SUPPLIER_ADJUSTMENT_ATTENTION' | 'SUPPLIER_SETTLEMENT_RESULT' | 'SUPPLIER_SETTLEMENT_ATTENTION' | 'REVERSAL_RESULT' | 'REVERSAL_ATTENTION' | 'REVERSAL_CHECK_RESULT' | 'REVERSAL_CHECK_ATTENTION' | 'EXPENSE_SETTLEMENT_RESULT' | 'EXPENSE_SETTLEMENT_ATTENTION' | 'BUDGET_RESULT' | 'BUDGET_ATTENTION' | 'VOUCHER_RESULT' | 'VOUCHER_ATTENTION' | 'SUPPLIER_PAYMENT_RESULT' | 'SUPPLIER_PAYMENT_ATTENTION' | 'PAYMENT_RESULT' | 'PAYMENT_ATTENTION' | 'ADVANCE_OVERDUE' | 'TASK_ESCALATED' | 'COMMENT_MENTIONED' | 'APPLICATION_SUBMITTED' | 'TASK_PENDING' | 'APPLICATION_RETURNED' | 'APPLICATION_REJECTED' | 'APPLICATION_APPROVED' | 'APPLICATION_REVOKED' | 'APPLICATION_WITHDRAWN' | 'APPLICATION_CANCELLED' | 'TASK_TRANSFERRED' | 'TASK_DELEGATED' | 'TASK_RESOLVED' | 'TASK_OVERDUE' | 'TASK_URGED' | 'APPLICATION_COPIED' | 'EXPENSE_ADJUSTED' | 'TASK_COUNTERSIGN_REMOVED' | 'TASK_COUNTERSIGN_COMPLETED' | 'APPLICATION_PAUSED' | 'APPLICATION_RESUMED'
   taskId?: string; nodeName?: string; createdAt: string; readAt?: string; content?: string | null
 }
 /** 个人消息列表和未读总数。@author owlzhangfq@gmail.com */
@@ -372,6 +372,11 @@ function historyQuery(query: object) {
   return params.size ? '?' + params.toString() : ''
 }
 
+/** 催办结果只含人数，不公开处理人名单。@author owlzhangfq@gmail.com */
+export interface UrgeReceipt { applicationId: string; roundNo: number; recipients: number; nextAllowedAt: string }
+/** 草稿删除确认。@author owlzhangfq@gmail.com */
+export interface DraftDeletionReceipt { applicationId: string; businessNo: string }
+
 /** 未单独配置文案的错误按状态给出中文处理建议；保留错误码，服务端故障附追踪号，便于管理员定位。@author owlzhangfq@gmail.com */
 function readableFailure(status: number, code: string, message: string, traceId?: string): string {
   const trace = traceId && /^[\w-]{1,128}$/.test(traceId) ? `，追踪号 ${traceId}` : ''
@@ -457,6 +462,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       NOTIFICATION_CONSENT_REVOKED: '当前收件资格或原通知偏好已失效，不能重试旧提醒。',
       NOTIFICATION_BINDING_UNAVAILABLE: '原收件绑定不可用或已经变更，不能把旧提醒改投新地址。',
       NOTIFICATION_DUPLICATE_ACK_REQUIRED: '接收方可能已经收到，请明确确认可能重复后再重试。',
+      URGE_TOO_FREQUENT: '刚刚已经提醒过处理人，请稍后再催办。', URGE_NO_RECIPIENTS: '当前没有可以提醒的其他处理人。',
       INSTANCE_PAUSED: '本轮审批已暂停，请管理员恢复后再操作。',
       COUNTERSIGN_ASSIGNMENT_FIXED: '会签任务不能转交、释放或重新领取；可委派协助后回交，或使用独立加减签入口。',
       APPROVAL_PATH_REQUIRED: '按当前填写内容，此流程不经任何审批就会结束，申请未提交。请联系流程管理员补齐审批步骤并发布新版本。',
@@ -1097,6 +1103,8 @@ export const api = {
   applicationInitiatorRequirements: (id: string, signal: AbortSignal) => request<InitiatorRequirementsView>(`/applications/${encodeURIComponent(id)}/initiator-requirements`, { signal, cache: 'no-store' }),
   submitApplication: (id: string, expectedVersion: number, initiatorAppointmentId?: string) => write<Application>(`/applications/${encodeURIComponent(id)}/submit`, 'POST', '提交申请', { expectedVersion, ...(initiatorAppointmentId ? { initiatorAppointmentId } : {}) }),
   withdrawApplication: (id: string, body: { expectedVersion: number; comment?: string }) => write<Application>(`/applications/${encodeURIComponent(id)}/withdraw`, 'POST', '撤回申请', body),
+  deleteDraft: (id: string, body: { expectedVersion: number }) => write<DraftDeletionReceipt>(`/applications/${encodeURIComponent(id)}/delete`, 'POST', '删除草稿', body),
+  urgeApplication: (id: string, body: { comment?: string }) => write<UrgeReceipt>(`/applications/${encodeURIComponent(id)}/urge`, 'POST', '催办审批', body),
   cancelApplication: (id: string, body: { expectedVersion: number; comment?: string }) => write<Application>(`/applications/${encodeURIComponent(id)}/cancel`, 'POST', '作废申请', body),
   definitionAssignees: (signal: AbortSignal) => request<AssigneeOption[]>('/process-definitions/assignee-options', { signal }),
   formAssigneeOptions: (signal: AbortSignal) => request<FormAssigneeOption[]>('/process-definitions/form-assignee-options', { signal, cache: 'no-store' }),

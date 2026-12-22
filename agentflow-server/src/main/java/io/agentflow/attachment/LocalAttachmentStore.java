@@ -49,7 +49,10 @@ public class LocalAttachmentStore {
     /** 完整性校验错误继续使用既有附件错误码。 */
     public byte[] read(Attachment attachment) { return originalContract(() -> documents.read(content(attachment))); }
 
-    /** 仅删除本次暂存文件，不开放原件删除。 */
+    /** 仅供删除从未提交的草稿时清理原件。 */
+    public void remove(Attachment attachment) { if (enabled()) documents.remove(content(attachment)); }
+
+    /** 只清理未发布的暂存文件。 */
     public void discard(Path staged) { documents.discard(staged); }
 
     /** 配置检查不公开实际目录。 */

@@ -268,6 +268,14 @@ public final class Application {
         version++;
     }
 
+    /** 只有从未提交的草稿可以删除；提交过的申请保留审批事实，改用作废。 */
+    public void requireDeletable(long expectedVersion) {
+        checkVersion(expectedVersion);
+        if (status != ApplicationStatus.DRAFT) {
+            throw new DomainException(ErrorCode.DOMAIN_RULE_VIOLATION, "Only a draft that was never submitted can be deleted");
+        }
+    }
+
     /** 父调用停止时取消尚未决定的子申请；已经形成的结论不可被连带操作覆盖。 */
     public void cancelWithParent(long expectedVersion) {
         terminateApproval(expectedVersion);

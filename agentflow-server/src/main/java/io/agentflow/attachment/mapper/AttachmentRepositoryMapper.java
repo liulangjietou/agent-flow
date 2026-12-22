@@ -64,4 +64,10 @@ public interface AttachmentRepositoryMapper {
             @Param("round") Integer round,
             @Param("fieldPath") String fieldPath,
             @Param("id") String id);
+
+    /** 读取申请登记的全部附件。 */
+    List<SqlRow> findAll(@Param("tenant") String tenant, @Param("application") String application);
+
+    /** 删除草稿的全部附件登记。 */
+    int deleteAll(@Param("tenant") String tenant, @Param("application") String application);
 }

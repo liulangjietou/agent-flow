@@ -206,6 +206,23 @@ public class ApprovalNotificationService {
         return true;
     }
 
+    /** 催办提醒当时实际处理人，返回收到提醒的人数；申请人自己不重复收到。 */
+    public int urged(Application application, String actor, String comment, Instant occurredAt) {
+        var reminded = new java.util.HashSet<String>();
+        String content = comment == null || comment.isBlank() ? "申请人提醒您尽快处理这项审批。" : "申请人留言：" + comment.strip();
+        for (var task : audience.pending(application.tenantId(), application.id())) {
+            String eventKey = "task-urged:" + task.taskId() + ":" + occurredAt.toEpochMilli();
+            for (String recipient : task.recipients()) {
+                // 同一人同时承担多个节点时只提醒一次。
+                if (recipient.equals(actor) || !reminded.add(recipient)) continue;
+                UUID id = UUID.nameUUIDFromBytes((application.tenantId() + ":" + eventKey + ":" + recipient).getBytes(StandardCharsets.UTF_8));
+                inbox.append(eventKey, new InboxMessage(id, application.tenantId(), recipient, application.id(), application.title(),
+                        application.businessNo(), Kind.TASK_URGED, actor, task.taskId(), task.nodeName(), application.roundNo(), occurredAt, null, content));
+            }
+        }
+        return reminded.size();
+    }
+
     /** 升级对象只收到协调提醒；不新增任务参与、抄送或表单授权事实。 */
     public void escalated(Application application, String taskId, String nodeName, java.util.List<String> recipients, Instant occurredAt) {
         String eventKey = "task-escalated:" + taskId;
