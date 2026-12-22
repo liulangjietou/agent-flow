@@ -40,6 +40,7 @@ import java.util.Locale;
  */
 @Service
 public class FlowableTaskFacade {
+    private static final String REJECTION_VOTE = "VOTE_REJECT";
     private final TaskService taskService;
     private final TaskRecipientDirectory recipients;
     private final CurrentActor currentActor;
@@ -56,6 +57,8 @@ public class FlowableTaskFacade {
     private final SubprocessStopService subprocessStops;
     private final ProcurementPayableReservations procurementReservations;
     private final FlowableApprovalProxyAccess proxies;
+    private final FlowableCountersignRuntime countersignRuntime;
+    private final FlowableApprovalResponsibilities responsibilities;
 
     /** 创建任务服务。 */
     public FlowableTaskFacade(TaskService taskService, CurrentActor currentActor,
@@ -65,7 +68,8 @@ public class FlowableTaskFacade {
                               ExpenseApprovalService expenses, ExpenseReleaseService expenseReleases,
                               ProcurementPayableReservations procurementReservations, ApprovalCompletionService completion,
                               SubprocessProgressService subprocesses, SubprocessStopService subprocessStops,
-                              FlowableApprovalProxyAccess proxies) {
+                              FlowableApprovalProxyAccess proxies, FlowableCountersignRuntime countersignRuntime,
+                              FlowableApprovalResponsibilities responsibilities) {
         this.taskService = taskService;
         this.recipients = recipients;
         this.currentActor = currentActor;
@@ -80,6 +84,8 @@ public class FlowableTaskFacade {
         this.subprocessStops = subprocessStops;
         this.procurementReservations = procurementReservations;
         this.proxies = proxies;
+        this.countersignRuntime = countersignRuntime;
+        this.responsibilities = responsibilities;
     }
 
     /** 返回原生待办与当前有效直接代理可读取的待办。 */
@@ -134,7 +140,8 @@ public class FlowableTaskFacade {
         boolean direct = authorization.canAct(actor, task);
         var proxyOptions = proxies.forActor(actor, Instant.now()).options(task);
         var allowed = direct ? delegation(task).allowedActions(task.getAssignee() != null).stream()
-                .filter(action -> countersign == null || countersign.allows(action)).toList()
+                .filter(action -> countersign == null || countersign.allows(action))
+                .filter(action -> action != TaskAction.RELEASE || responsibilities.priorApprovers(task).isEmpty()).toList()
                 : proxyOptions.isEmpty() ? List.<TaskAction>of() : FlowableApprovalProxyAccess.DECISIONS;
         if (allowed.contains(TaskAction.APPROVE) && expenses.approvalFailure(application, task) != null) {
             allowed = allowed.stream().filter(action -> action != TaskAction.APPROVE).toList();
@@ -148,15 +155,18 @@ public class FlowableTaskFacade {
     private CountersignProgress countersign(Task task) {
         var variables = taskService.getVariables(task.getId(), List.of(FlowableCountersignMembers.MEMBERS,
                 FlowableCountersignMembers.TOTAL, FlowableCountersignMembers.COMPLETED, FlowableCountersignMembers.MODE,
-                FlowableCountersignMembers.PERCENTAGE, FlowableCountersignMembers.REQUIRED));
+                FlowableCountersignMembers.PERCENTAGE, FlowableCountersignMembers.REQUIRED,
+                FlowableCountersignMembers.REJECTED));
         if (!variables.containsKey(FlowableCountersignMembers.MEMBERS)) return null;
         int total = ((Number) variables.get(FlowableCountersignMembers.TOTAL)).intValue();
         int completed = ((Number) variables.get(FlowableCountersignMembers.COMPLETED)).intValue();
         if (!variables.containsKey(FlowableCountersignMembers.MODE)) return new CountersignProgress(total, completed);
         var mode = io.agentflow.definition.DefinitionModels.ApprovalMode.valueOf((String) variables.get(FlowableCountersignMembers.MODE));
         Integer percentage = variables.get(FlowableCountersignMembers.PERCENTAGE) instanceof Number number ? number.intValue() : null;
-        return new CountersignProgress(total, completed, mode, percentage,
-                ((Number) variables.get(FlowableCountersignMembers.REQUIRED)).intValue());
+        Integer rejected = variables.get(FlowableCountersignMembers.REJECTED) instanceof Number number ? number.intValue() : null;
+        // 反对票同样完成引擎任务，展示和判断只把真实同意计入 completed。
+        return new CountersignProgress(total, rejected == null ? completed : completed - rejected, mode, percentage,
+                ((Number) variables.get(FlowableCountersignMembers.REQUIRED)).intValue(), rejected);
     }
 
     /** 既有内部调用不指定代理依据，沿用原生权利优先和单一代理选择规则。 */
@@ -187,8 +197,10 @@ public class FlowableTaskFacade {
             delegation(task).requireAction(normalized);
             CountersignProgress countersign = countersign(task);
             if (countersign != null) countersign.requireAction(normalized);
+            // 反对票未决定结果时，本轮继续等待其他会签人。
+            boolean rejectionVote = normalized == TaskAction.REJECT && countersign != null && !countersign.rejectionDecisive();
             var previousTaskIds = normalized == TaskAction.APPROVE ? notifications.pendingTaskIds(application) : java.util.Set.<String>of();
-            var stoppedAudience = normalized == TaskAction.RETURN || normalized == TaskAction.REJECT
+            var stoppedAudience = normalized == TaskAction.RETURN || normalized == TaskAction.REJECT && !rejectionVote
                     ? notifications.unfinishedAudience(application) : java.util.List.<io.agentflow.notification.TaskAudiencePort.Audience>of();
             var closedAudience = normalized == TaskAction.APPROVE && countersign != null
                     && countersign.mode() != io.agentflow.definition.DefinitionModels.ApprovalMode.ALL
@@ -206,6 +218,7 @@ public class FlowableTaskFacade {
                 }
                 case RELEASE -> {
                     requireAssignee(task, actor);
+                    requireReleasable(task);
                     taskService.unclaim(taskId);
                     application.recordTaskAction(expectedVersion);
                     applicationRepository.update(application, expectedVersion);
@@ -243,6 +256,15 @@ public class FlowableTaskFacade {
                 }
                 case REJECT, RETURN -> {
                     requireComment(comment);
+                    if (rejectionVote) {
+                        application.recordTaskAction(expectedVersion);
+                        recordDecisionAssignee(task, actor, proxyUse);
+                        countersignRuntime.recordRejection(task);
+                        processRuntime.complete(new ProcessRuntimePort.CompleteTaskCommand(actor.tenantId(), taskId, normalized.name(), comment));
+                        applicationRepository.update(application, expectedVersion);
+                        auditEventId = audit(task, application, actor, REJECTION_VOTE, comment, null, previousStatus, proxyUse);
+                        return new ActionResult(taskId, normalized.name(), application.status().name(), application.version(), auditEventId);
+                    }
                     var stopping = subprocessStops.before(application);
                     if (normalized == TaskAction.RETURN) {
                         application.returnToApplicant(expectedVersion);
@@ -316,6 +338,13 @@ public class FlowableTaskFacade {
     private void requireAssignee(Task task, Actor actor) {
         if (!actor.userId().equals(task.getAssignee())) {
             throw new DomainException(ErrorCode.FORBIDDEN, "Only the current assignee can release a task");
+        }
+    }
+
+    /** 已有人同意并指定了下一位审批人，释放会让指定的人失去责任，只能转交或作出决定。 */
+    private void requireReleasable(Task task) {
+        if (!responsibilities.priorApprovers(task).isEmpty()) {
+            throw new DomainException(ErrorCode.TASK_RELEASE_AFTER_APPROVAL, "An appended approval task cannot be released");
         }
     }
 

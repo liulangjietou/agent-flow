@@ -2,12 +2,12 @@
 import { computed, onUnmounted, reactive, watch } from 'vue'
 import { api } from '../api'
 import { assigneeLabel, DefinitionAssigneesQuery } from '../definitionAssignees'
-import { approvalModes, isCountersignMode } from '../approvalPolicy'
+import { approvalModes, countsRejections, isCountersignMode } from '../approvalPolicy'
 import { formAssigneeParts, formAssigneeFields, formAssigneeRelations } from '../formAssignees'
 import type { FormSchema } from '../formSchema'
 
-const props = defineProps<{ modelValue: string; approvalMode?: string; approvalPercentage?: string; scopeKey: string; disabled: boolean; formSchema?: FormSchema | null }>()
-const emit = defineEmits<{ 'update:modelValue': [rule: string]; policy: [mode: string, percentage: string | undefined]; beforeChange: [] }>()
+const props = defineProps<{ modelValue: string; approvalMode?: string; approvalPercentage?: string; rejectionPolicy?: string; scopeKey: string; disabled: boolean; formSchema?: FormSchema | null }>()
+const emit = defineEmits<{ 'update:modelValue': [rule: string]; policy: [mode: string, percentage: string | undefined, rejection: string | undefined]; beforeChange: [] }>()
 const query = reactive(new DefinitionAssigneesQuery(api.definitionAssignees))
 const users = computed(() => query.options.filter(option => option.rule.startsWith('user:')))
 const roles = computed(() => query.options.filter(option => option.rule.startsWith('role:')))
@@ -22,7 +22,7 @@ function chooseSource(event: Event) {
   const next = (event.target as HTMLSelectElement).value
   if (props.disabled || !['directory', 'field', 'project'].includes(next) || next === source.value || (next === 'project' && !expenseForm.value)) return
   emit('beforeChange'); emit('update:modelValue', next === 'project' ? 'expense:projectOwners' : next === 'field' ? 'field::PERSON' : '')
-  if (next === 'project') emit('policy', 'ALL', undefined)
+  if (next === 'project') emit('policy', 'ALL', undefined, undefined)
 }
 function chooseField(event: Event) {
   const field = (event.target as HTMLSelectElement).value
@@ -43,11 +43,16 @@ function choose(event: Event) {
 function chooseMode(event: Event) {
   const mode = (event.target as HTMLSelectElement).value
   if (props.disabled || (fromProject.value && mode !== 'ALL') || !approvalModes.some(value => value === mode) || mode === (props.approvalMode ?? 'SINGLE')) return
-  emit('beforeChange'); emit('policy', mode, mode === 'PERCENT' ? props.approvalPercentage : undefined)
+  emit('beforeChange'); emit('policy', mode, mode === 'PERCENT' ? props.approvalPercentage : undefined, countsRejections(mode) ? props.rejectionPolicy : undefined)
+}
+function chooseRejection(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  if (props.disabled || !countsRejections(props.approvalMode) || !['TERMINATE', 'VOTE'].includes(value)) return
+  emit('beforeChange'); emit('policy', props.approvalMode!, props.approvalPercentage, value === 'VOTE' ? value : undefined)
 }
 /** 保留用户原始输入，由发布校验报告非法比例；不擅自四舍五入或补默认值。 */
 function choosePercentage(event: Event) {
-  if (!props.disabled && !fromProject.value && props.approvalMode === 'PERCENT') emit('policy', 'PERCENT', (event.target as HTMLInputElement).value)
+  if (!props.disabled && !fromProject.value && props.approvalMode === 'PERCENT') emit('policy', 'PERCENT', (event.target as HTMLInputElement).value, props.rejectionPolicy)
 }
 watch(() => [props.scopeKey, fromProject.value] as const, ([scope, project]) => {
   if (project) query.clear()
@@ -69,6 +74,13 @@ onUnmounted(() => query.clear())
     </label>
     <label v-if="approvalMode === 'PERCENT' && !fromProject">通过比例（%）
       <input :value="approvalPercentage ?? ''" inputmode="numeric" placeholder="填写 1 至 100 的整数" :disabled="disabled" @focus="emit('beforeChange')" @input="choosePercentage" />
+    </label>
+    <label v-if="countsRejections(approvalMode) && !fromProject && (!expenseForm || rejectionPolicy)">有人驳回时
+      <select :value="rejectionPolicy ?? 'TERMINATE'" :disabled="disabled" @change="chooseRejection">
+        <option value="TERMINATE">立即结束本轮</option>
+        <option value="VOTE" :disabled="expenseForm">计为反对票 · 无法达到通过人数时才结束</option>
+        <option v-if="rejectionPolicy && !['TERMINATE', 'VOTE'].includes(rejectionPolicy)" :value="rejectionPolicy">已有配置待修正：{{ rejectionPolicy }}</option>
+      </select>
     </label>
     <label>选人来源<select :value="source" :disabled="disabled" @change="chooseSource"><option value="directory">指定人员、组织或任职关系</option><option value="field">申请表单中的选择</option><option v-if="expenseForm || fromProject" value="project">本轮项目负责人 · 固定全员会签</option></select></label>
     <template v-if="fromProject">

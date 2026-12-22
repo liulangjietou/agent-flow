@@ -34,12 +34,14 @@ public class FlowableCountersignRuntime {
     private final HistoryService history;
     private final RepositoryService definitions;
     private final FlowableProxyParticipation proxyParticipation;
+    private final FlowableNodeReturns returns;
 
     /** 引擎本身是任务、完成计数和历史意见的事实来源。 */
     public FlowableCountersignRuntime(RuntimeService runtime, TaskService tasks, HistoryService history, RepositoryService definitions,
-                                       FlowableProxyParticipation proxyParticipation) {
+                                       FlowableProxyParticipation proxyParticipation, FlowableNodeReturns returns) {
         this.runtime = runtime; this.tasks = tasks; this.history = history; this.definitions = definitions;
         this.proxyParticipation = proxyParticipation;
+        this.returns = returns;
     }
 
     /** 按当前任务的实际父执行定位本节点，不能混入另一个并行会签。 */
@@ -109,6 +111,13 @@ public class FlowableCountersignRuntime {
         runtime.setVariableLocal(source.getExecutionId(), USER, targetUser);
     }
 
+    /** 在完成任务之前登记反对票，引擎随后按“已完成减去反对”判断是否达到门槛。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordRejection(Task source) {
+        Execution root = execution(execution(source.getExecutionId()).getParentId());
+        runtime.setVariableLocal(root.getId(), FlowableCountersignMembers.REJECTED, counter(root, FlowableCountersignMembers.REJECTED) + 1);
+    }
+
     /** 本节点未决责任人与已同意人员；同一人不能通过责任变更取得第二票。 */
     public Set<String> responsibleUsers(Task source) {
         String rootId = execution(source.getExecutionId()).getParentId();
@@ -126,9 +135,9 @@ public class FlowableCountersignRuntime {
     }
 
     private List<HistoricTaskInstance> approved(Task source) {
-        // 平台图禁止循环，同一节点在本轮只执行一次；取消历史不属于已同意。
-        return history.createHistoricTaskInstanceQuery().processInstanceId(source.getProcessInstanceId())
-                .taskDefinitionKey(source.getTaskDefinitionKey()).finished().list().stream()
+        // 退回后同一节点会再次激活，只取本次激活的意见；取消历史不属于已同意。
+        return returns.sinceLatest(source.getProcessInstanceId(), history.createHistoricTaskInstanceQuery().processInstanceId(source.getProcessInstanceId())
+                .taskDefinitionKey(source.getTaskDefinitionKey()).finished().list()).stream()
                 .filter(task -> task.getDeleteReason() == null).toList();
     }
 

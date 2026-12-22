@@ -40,6 +40,8 @@ public class FlowableApplicationParticipantAdapter implements ApplicationPartici
         var active = taskService.createTaskQuery().processInstanceId(processInstanceId).taskTenantId(tenantId)
                 .includeIdentityLinks().includeProcessVariables().list().stream()
                 .filter(task -> actor.userId().equals(task.getAssignee()) || actor.userId().equals(task.getOwner())
+                        || task.getIdentityLinks().stream().anyMatch(link -> FlowableProxyParticipation.PRIOR_APPROVER_LINK.equals(link.getType())
+                            && actor.userId().equals(link.getUserId()))
                         || task.getAssignee() == null && task.getIdentityLinks().stream().anyMatch(link -> "candidate".equals(link.getType())
                             && (actor.userId().equals(link.getUserId()) || link.getGroupId() != null && actor.hasRole(link.getGroupId())))
                         || scope.canRead(task))

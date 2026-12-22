@@ -51,11 +51,11 @@ test('锁定设计器及未知方式不能产生编辑，读取旧非法配置�
 
 test('画布加载和保存完整保留比例与非法原文，切换模式时可明确移除，旧单人属性不变', () => {
   for (const policy of [{}, { approvalMode: 'ANY' }, { approvalMode: 'PERCENT', approvalPercentage: '67' },
-    { approvalMode: 'PERCENT', approvalPercentage: '' }, { approvalMode: 'ALL', approvalPercentage: 'bad' }]) {
+    { approvalMode: 'ANY', rejectionPolicy: 'VOTE' }, { approvalMode: 'PERCENT', approvalPercentage: '' }, { approvalMode: 'ALL', approvalPercentage: 'bad' }]) {
     const graph = [{ id: 'review', name: '复核', type: 'USER_TASK', properties: { assigneeRule: 'role:APPROVER', ...policy } }]
     const nodes = loadDesignerNodes(graph)
     assert.deepEqual(serializeDesignerNodes(nodes), graph)
-    nodes[0].approvalMode = 'ANY'; nodes[0].approvalPercentage = undefined
+    nodes[0].approvalMode = 'ANY'; nodes[0].approvalPercentage = undefined; nodes[0].rejectionPolicy = undefined
     assert.deepEqual(serializeDesignerNodes(nodes)[0].properties, { assigneeRule: 'role:APPROVER', approvalMode: 'ANY' })
     assert.deepEqual(graph[0].properties, { assigneeRule: 'role:APPROVER', ...policy })
   }
@@ -101,4 +101,18 @@ test('实际任务模板显示服务端固定门槛，剩余待办结束不误�
   assert.equal(isCountersignMode('SINGLE'), false)
   assert.equal(isCountersignMode('ANY'), true)
   assert.match(approvalPolicyLabel('FUTURE'), /FUTURE/)
+})
+
+test('驳回计票只在门槛低于全员的方式下保留，切换方式时清除', () => {
+  const props = reactive({ modelValue: 'role:APPROVER', scopeKey: '', disabled: false, approvalMode: 'PERCENT', approvalPercentage: '50', rejectionPolicy: undefined }), events = []
+  const { state, close } = mount(Assignee, props, { onPolicy: (...args) => events.push(args) })
+  try {
+    state.chooseRejection(event('VOTE')); assert.deepEqual(events.at(-1), ['PERCENT', '50', 'VOTE'])
+    props.rejectionPolicy = 'VOTE'
+    state.chooseMode(event('ANY')); assert.deepEqual(events.at(-1), ['ANY', undefined, 'VOTE'])
+    state.chooseMode(event('ALL')); assert.deepEqual(events.at(-1), ['ALL', undefined, undefined])
+    state.chooseRejection(event('TERMINATE')); assert.deepEqual(events.at(-1), ['PERCENT', '50', undefined])
+    props.approvalMode = 'ALL'; const count = events.length
+    state.chooseRejection(event('VOTE')); assert.equal(events.length, count)
+  } finally { close() }
 })

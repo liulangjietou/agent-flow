@@ -177,19 +177,22 @@ public class FlowableDefinitionDeploymentAdapter implements DefinitionDeployment
             String encodedRule = Base64.getEncoder().encodeToString(rule.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             String encodedReferences = Base64.getEncoder().encodeToString(String.join(",", responsibilities.differentApproverFrom())
                     .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            boolean countRejections = policy.rejection() == ApprovalPolicy.RejectionPolicy.VOTE;
             if (policy.multiInstance()) {
                 // 全员模式保留既有表达式；其他方式只传入已校验枚举及整数，不能插入自定义表达式。
                 xml.append(" flowable:assignee=\"${agentflowCountersignUser}\">");
                 if (recordDecision) appendDecisionListener(xml, expenseDuplicateApproval);
                 xml.append("<multiInstanceLoopCharacteristics isSequential=\"false\" ")
-                        .append("flowable:collection=\"${flowableCountersignMembers.")
+                        .append("flowable:collection=\"${")
+                        .append(countRejections ? "flowableCountersignMembers.countingRejections(execution, " : "").append("flowableCountersignMembers.")
                         .append(expenseSelfApproval ? "resolveExpense" : responsibilities.enabled() ? "resolveWithResponsibilities" : "resolve")
                         .append("(execution, '").append(encodedRule).append("'");
                 if (policy.mode() != ApprovalMode.ALL || responsibilities.enabled()) xml.append(", '").append(policy.mode().name()).append("', ").append(policy.percentage());
                 if (responsibilities.enabled()) xml.append(", ").append(responsibilities.excludeApplicant()).append(", '").append(encodedReferences).append("'");
-                xml.append(")}\" flowable:elementVariable=\"agentflowCountersignUser\">");
+                xml.append(countRejections ? ")" : "").append(")}\" flowable:elementVariable=\"agentflowCountersignUser\">");
                 if (policy.mode() != ApprovalMode.ALL) {
-                    xml.append("<completionCondition xsi:type=\"tFormalExpression\">${nrOfCompletedInstances &gt;= agentflowCountersignRequired}</completionCondition>");
+                    xml.append("<completionCondition xsi:type=\"tFormalExpression\">${nrOfCompletedInstances")
+                            .append(countRejections ? " - agentflowCountersignRejected" : "").append(" &gt;= agentflowCountersignRequired}</completionCondition>");
                 }
                 xml.append("</multiInstanceLoopCharacteristics></userTask>");
                 return;

@@ -65,6 +65,7 @@ const labels: Record<string, string> = {
   recipientRule: '抄送收件规则', 'properties.recipientRule': '抄送收件规则',
   approvalMode: '审批方式', 'properties.approvalMode': '审批方式',
   approvalPercentage: '通过比例（%）', 'properties.approvalPercentage': '通过比例（%）',
+  rejectionPolicy: '驳回处理', 'properties.rejectionPolicy': '驳回处理',
   expenseSelfApproval: '费用自审批处理', 'properties.expenseSelfApproval': '费用自审批处理',
   expenseDuplicateApproval: '相邻重复审批', 'properties.expenseDuplicateApproval': '相邻重复审批',
   expenseSplitRisk: '跨单拆分风险规则', 'properties.expenseSplitRisk': '跨单拆分风险规则',
@@ -102,6 +103,7 @@ export function comparisonValue(value: unknown, property = ''): string {
     if (property.endsWith('expenseSplitRouting')) return value === 'AGGREGATE_AMOUNT' ? '使用冻结跨单路由金额' : '待修正：' + value
     if (property.endsWith('excludeApplicant')) return value === 'true' ? '启用' : value === 'false' ? '关闭' : '待修正：' + value
     if (property.endsWith('differentApproverFrom')) return value.split(',').join('、')
+    if (property.endsWith('rejectionPolicy')) return value === 'VOTE' ? '计为反对票' : value === 'TERMINATE' ? '立即结束本轮' : '待修正：' + value
     if (property.endsWith('approvalMode')) return approvalPolicyLabel(value)
     if (property === 'type') return own(types, value) ?? value
     if (property.endsWith('assigneeRule')) {

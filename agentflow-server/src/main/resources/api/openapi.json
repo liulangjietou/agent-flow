@@ -6634,6 +6634,9 @@
                 "APPROVE",
                 "CANCEL",
                 "EXPENSE_REDUCE",
+                "VOTE_REJECT",
+                "RETURN_TO_NODE",
+                "APPEND_APPROVER",
                 "ADD_SIGNER",
                 "REMOVE_SIGNER",
                 "TIMER_ELAPSED",
@@ -7459,6 +7462,9 @@
                 "TRANSFER",
                 "DELEGATE",
                 "RESOLVE",
+                "VOTE_REJECT",
+                "RETURN_TO_NODE",
+                "APPEND_APPROVER",
                 "ADD_SIGNER",
                 "REMOVE_SIGNER"
               ]
@@ -10364,6 +10370,9 @@
                 "REJECT",
                 "APPROVE",
                 "EXPENSE_REDUCE",
+                "VOTE_REJECT",
+                "RETURN_TO_NODE",
+                "APPEND_APPROVER",
                 "ADD_SIGNER",
                 "REMOVE_SIGNER",
                 "TIMER_ELAPSED",
@@ -11921,6 +11930,9 @@
                 "REJECT",
                 "APPROVE",
                 "EXPENSE_REDUCE",
+                "VOTE_REJECT",
+                "RETURN_TO_NODE",
+                "APPEND_APPROVER",
                 "ADD_SIGNER",
                 "REMOVE_SIGNER",
                 "TIMER_ELAPSED",
@@ -35160,6 +35172,432 @@
                 "targetUser": "bob",
                 "reason": "补充必要复核",
                 "expectedVersion": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{taskId}/routing": {
+      "get": {
+        "operationId": "taskRoutingOptions",
+        "tags": [
+          "任务"
+        ],
+        "summary": "读取可退回节点和可追加审批人",
+        "description": "退回目标必须在本轮办理过，且到当前节点之间只有人工审批、条件分支和抄送；存在其他进行中的并行待办时不可退回。费用、采购、预算等业务单据返回空列表。",
+        "x-access": "APPROVER、当前有效审批资格及该任务的直接办理权；代理人和管理员没有额外权限。",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRoutingOptions"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "禁止缓存任务办理选项。"
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突、定义绑定冲突、委派状态冲突或幂等键复用/过期",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域规则、表单、流程图或状态校验不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "description": "资源标识",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/tasks/{taskId}/return-to-node": {
+      "post": {
+        "operationId": "returnTaskToNode",
+        "tags": [
+          "任务"
+        ],
+        "summary": "退回到指定节点",
+        "description": "本轮继续审批，表单不解锁。目标节点按原规则重新选人，其后的节点全部重新办理，会签票数从零开始。原因必填。",
+        "x-access": "APPROVER、当前有效审批资格及该任务的直接办理权；代理人和管理员没有额外权限。",
+        "x-idempotency": true,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRoutingReceipt"
+                }
+              }
+            },
+            "headers": {
+              "Idempotency-Replayed": {
+                "description": "true 为原成功响应回放；false 为本次执行。",
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足，或 OIDC 会话 CSRF 验证失败（CSRF_INVALID，保留原幂等键后恢复会话）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突、定义绑定冲突、委派状态冲突或幂等键复用/过期",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域规则、表单、流程图或状态校验不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "description": "资源标识",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "每个新写入唯一。同一租户内绑定账号、角色、方法、路径、原始查询与正文；网络结果不明时使用原请求逐字节重试。成功响应保存 24 小时，过期拒绝重放，不重新执行。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          },
+          {
+            "name": "X-CSRF-TOKEN",
+            "in": "header",
+            "required": false,
+            "description": "OIDC 模式必填；由 GET /api/v1/auth/options 取得，演示 Bearer 模式不需要。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-AgentFlow-Actor",
+            "in": "header",
+            "required": false,
+            "description": "OIDC 模式必填；URL 编码的 JSON 数组 [tenantId,userId]，对应本页面已确认的身份。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskReturnToNodeInput"
+              },
+              "example": {
+                "targetNodeId": "managerReview",
+                "comment": "请重新核对金额",
+                "expectedVersion": 4
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{taskId}/additional-approver": {
+      "post": {
+        "operationId": "appendApprover",
+        "tags": [
+          "任务"
+        ],
+        "summary": "同意并追加审批人",
+        "description": "记录当前审批人的同意，并由追加的人继续审批；其同意后流程才前进。已同意的人不能再次取得该任务，追加的人不能释放任务。会签任务请使用增减会签人。",
+        "x-access": "APPROVER、当前有效审批资格及该任务的直接办理权；代理人和管理员没有额外权限。",
+        "x-idempotency": true,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRoutingReceipt"
+                }
+              }
+            },
+            "headers": {
+              "Idempotency-Replayed": {
+                "description": "true 为原成功响应回放；false 为本次执行。",
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足，或 OIDC 会话 CSRF 验证失败（CSRF_INVALID，保留原幂等键后恢复会话）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突、定义绑定冲突、委派状态冲突或幂等键复用/过期",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域规则、表单、流程图或状态校验不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "description": "资源标识",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "每个新写入唯一。同一租户内绑定账号、角色、方法、路径、原始查询与正文；网络结果不明时使用原请求逐字节重试。成功响应保存 24 小时，过期拒绝重放，不重新执行。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          },
+          {
+            "name": "X-CSRF-TOKEN",
+            "in": "header",
+            "required": false,
+            "description": "OIDC 模式必填；由 GET /api/v1/auth/options 取得，演示 Bearer 模式不需要。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-AgentFlow-Actor",
+            "in": "header",
+            "required": false,
+            "description": "OIDC 模式必填；URL 编码的 JSON 数组 [tenantId,userId]，对应本页面已确认的身份。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskAppendApproverInput"
+              },
+              "example": {
+                "targetUser": "bob",
+                "comment": "同意，请复核",
+                "expectedVersion": 4
               }
             }
           }
@@ -61645,7 +62083,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "人工审批节点的 assigneeRule 为 user:账号或 role:角色；approvalMode 支持 SINGLE（缺省，一人处理）、ALL（全员会签）、ANY（任一人同意）和 PERCENT（按比例通过）。PERCENT 必须明确提供 approvalPercentage，为 1..100 的整数文本；其他方式禁止残留该属性。会签在激活时固定有效成员，ANY/PERCENT 同时固定所需人数，比例向上取整。达标结束其他待办但不伪造同意；任一驳回结束整轮。空名单回滚本次操作；增减签仅限 ALL。 可选期限配置必须同时提供 deadlineCalendarId（UUID）、deadlineCalendarRevision（正整数文本，明确历史修订）和 deadlineWorkingMinutes（1..527040 的整数文本），仅 USER_TASK 可用。发布时核对同租户日历修订存在。 TIMER_WAIT 必须明确配置 timerDelaySeconds，为 1..31536000 的规范正整数文本，从实际激活时计时。禁止表达式、重复或 cron；其他节点不可配置该属性。重启保留原到期时间。含等待的每条结束路径必须包含人工审批。 EVENT_WAIT 必须明确配置 eventContractKey 和 eventContractVersion，绑定同租户已发布且启用的白名单契约精确版本。发布及每次新轮次发起均复核；停用期间在审等待保留且不消费。外部事件不能传入流程变量或代替人工审批。 SUB_PROCESS 必须明确配置 subprocessKey 和 subprocessVersion，按同租户精确发布版本调用普通子审批；subprocessInput.目标字段指定父字段。发布和实际激活复核版本、输入类型及敏感权限，子申请独立审批，父流程等待其结论；不自动继承未映射变量或合并子输出。"
+            "description": "人工审批节点的 assigneeRule 为 user:账号或 role:角色；approvalMode 支持 SINGLE（缺省，一人处理）、ALL（全员会签）、ANY（任一人同意）和 PERCENT（按比例通过）。PERCENT 必须明确提供 approvalPercentage，为 1..100 的整数文本；其他方式禁止残留该属性。会签在激活时固定有效成员，ANY/PERCENT 同时固定所需人数，比例向上取整。达标结束其他待办但不伪造同意；默认任一驳回结束整轮。ANY/PERCENT 可设置 rejectionPolicy=VOTE，将驳回计为反对票，剩余人数不足以达到门槛时才结束；缺省为 TERMINATE，费用表单不支持 VOTE。空名单回滚本次操作；增减签仅限 ALL。 可选期限配置必须同时提供 deadlineCalendarId（UUID）、deadlineCalendarRevision（正整数文本，明确历史修订）和 deadlineWorkingMinutes（1..527040 的整数文本），仅 USER_TASK 可用。发布时核对同租户日历修订存在。 TIMER_WAIT 必须明确配置 timerDelaySeconds，为 1..31536000 的规范正整数文本，从实际激活时计时。禁止表达式、重复或 cron；其他节点不可配置该属性。重启保留原到期时间。含等待的每条结束路径必须包含人工审批。 EVENT_WAIT 必须明确配置 eventContractKey 和 eventContractVersion，绑定同租户已发布且启用的白名单契约精确版本。发布及每次新轮次发起均复核；停用期间在审等待保留且不消费。外部事件不能传入流程变量或代替人工审批。 SUB_PROCESS 必须明确配置 subprocessKey 和 subprocessVersion，按同租户精确发布版本调用普通子审批；subprocessInput.目标字段指定父字段。发布和实际激活复核版本、输入类型及敏感权限，子申请独立审批，父流程等待其结论；不自动继承未映射变量或合并子输出。"
           }
         },
         "description": "USER_TASK properties.assigneeRule 使用 user:账号 或 role:角色。x/y 为布局坐标文本。仅列出的节点类型支持发布。 COPY 的 properties.recipientRule 为发布时可用的收件规则；字段 nodeAccess 可引用抄送节点。抄送流程每条结束路径必须经过人工审批。 x/y 为有限非负坐标文本，节点外框不得超过 1000000 的布局边界；缺省坐标仅在展示及新发布时计算，不回写旧图。",
@@ -63284,6 +63722,9 @@
               "RETURN",
               "REJECT",
               "APPROVE",
+              "VOTE_REJECT",
+              "RETURN_TO_NODE",
+              "APPEND_APPROVER",
               "ADD_SIGNER",
               "REMOVE_SIGNER"
             ]
@@ -63804,9 +64245,17 @@
             "type": "integer",
             "minimum": 1,
             "description": "本节点所需实际同意人数。ANY 为 1；PERCENT 在激活时按名单人数向上取整；ALL 等于当前必要人数。"
+          },
+          "rejected": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "仅 rejectionPolicy=VOTE 的节点返回已投反对票人数，不计入 completed；省略表示任一驳回结束整轮。"
           }
         },
-        "description": "每人收到独立待办。ANY/PERCENT 在节点激活时固定名单及门槛，达到门槛结束剩余待办且不记为同意；达标前任一驳回终止整轮。委派回交不计票。仅 ALL 支持显式增减签。"
+        "description": "每人收到独立待办。ANY/PERCENT 在节点激活时固定名单及门槛，达到门槛结束剩余待办且不记为同意；达标前任一驳回终止整轮（配置按票统计时除外）。委派回交不计票。仅 ALL 支持显式增减签。"
       },
       "OperationsMetrics": {
         "type": "object",
@@ -102388,6 +102837,154 @@
                 }
               }
             }
+          }
+        }
+      },
+      "TaskRoutingOptions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "taskId",
+          "applicationVersion",
+          "returnTargets",
+          "additionalApprovers"
+        ],
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "applicationVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "returnTargets": {
+            "type": "array",
+            "description": "本轮已办理且可以安全重新办理的人工节点，按最近办理时间升序。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "nodeId",
+                "nodeName"
+              ],
+              "properties": {
+                "nodeId": {
+                  "type": "string"
+                },
+                "nodeName": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "additionalApprovers": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "可追加的审批账号；会签任务和业务单据返回空列表。"
+          }
+        }
+      },
+      "TaskReturnToNodeInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "targetNodeId",
+          "comment",
+          "expectedVersion"
+        ],
+        "properties": {
+          "targetNodeId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "comment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        }
+      },
+      "TaskAppendApproverInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "targetUser",
+          "expectedVersion"
+        ],
+        "properties": {
+          "targetUser": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        }
+      },
+      "TaskRoutingReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "taskId",
+          "applicationId",
+          "applicationVersion",
+          "action",
+          "auditEventId"
+        ],
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "applicationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "applicationVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "RETURN_TO_NODE",
+              "APPEND_APPROVER"
+            ]
+          },
+          "targetNodeId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "targetUser": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "auditEventId": {
+            "type": "string"
           }
         }
       }

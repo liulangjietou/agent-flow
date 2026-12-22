@@ -113,7 +113,7 @@
                 WHEN h.END_TIME_ IS NULL THEN 'UNFINISHED'
                 WHEN NOT EXISTS (SELECT 1 FROM audit_event e WHERE e.tenant_id=r.tenant_id
                     AND e.application_id=r.application_id AND e.aggregate_type='Task' AND e.aggregate_id=h.ID_
-                    AND e.action IN ('APPROVE','RETURN','REJECT'))
+                    AND e.action IN ('APPROVE','RETURN','REJECT','VOTE_REJECT','RETURN_TO_NODE'))
                     THEN CASE WHEN h.DELETE_REASON_ IS NOT NULL AND h.DELETE_REASON_&lt;&gt;'completed'
                         THEN 'CANCELLED' ELSE 'UNRECORDED_DECISION' END
                 WHEN h.START_TIME_ IS NULL OR h.END_TIME_&lt;h.START_TIME_ OR h.DUE_DATE_&lt;h.START_TIME_ THEN 'INVALID_TIMING'
