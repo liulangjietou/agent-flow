@@ -35,6 +35,7 @@ public class JdbcApprovalProxyRepository implements ApprovalProxyRepository {
                 tenantId,
                 proxy.id().toString(),
                 proxy.definitionId().toString(),
+                proxy.scope().name(),
                 proxy.principalId().toString(),
                 proxy.substituteId().toString(),
                 Timestamp.from(proxy.startsAt()),
@@ -74,19 +75,33 @@ public class JdbcApprovalProxyRepository implements ApprovalProxyRepository {
 
     @Override
     public boolean overlaps(
-            String tenantId,
-            UUID definitionId,
-            UUID principalId,
-            Instant startsAt,
-            Instant endsAt) {
+            String tenantId, ApprovalProxy proposed) {
         return Boolean.TRUE.equals(
                 SqlRows.single(
                         sqlMapper.overlaps(
                                 tenantId,
-                                definitionId.toString(),
-                                principalId.toString(),
-                                Timestamp.from(endsAt),
-                                Timestamp.from(startsAt))));
+                                proposed.definitionId().toString(),
+                                proposed.scope().name(),
+                                proposed.principalId().toString(),
+                                Timestamp.from(proposed.endsAt()),
+                                Timestamp.from(proposed.startsAt()))));
+    }
+
+    @Override
+    public List<Candidate> candidates(String tenantId, String name, UUID excludedPersonId, int limit) {
+        return SqlRows.map(sqlMapper.candidates(tenantId, pattern(name), excludedPersonId.toString(), limit),
+                row -> new Candidate(UUID.fromString(row.getString("id")), row.getString("display_name")));
+    }
+
+    @Override
+    public List<Process> processes(String tenantId, String text, int limit) {
+        return SqlRows.map(sqlMapper.processes(tenantId, pattern(text), limit), row -> new Process(UUID.fromString(row.getString("id")),
+                row.getString("process_key"), row.getString("name"), row.getLong("version")));
+    }
+
+    /** 输入按字面量匹配，百分号和下划线不作通配符。 */
+    private static String pattern(String text) {
+        return "%" + text.toLowerCase(java.util.Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
     }
 
     @Override
@@ -115,6 +130,7 @@ public class JdbcApprovalProxyRepository implements ApprovalProxyRepository {
         var revocation = revokedAt == null ? null : new ApprovalProxy.Revocation(row.getString("revoked_by"),
                 row.getString("revoked_reason"), revokedAt.toInstant());
         return new ApprovalProxy(UUID.fromString(row.getString("id")), UUID.fromString(row.getString("definition_id")),
+                ApprovalProxy.Scope.valueOf(row.getString("scope")),
                 UUID.fromString(row.getString("principal_id")), UUID.fromString(row.getString("substitute_id")),
                 row.getTimestamp("starts_at").toInstant(), row.getTimestamp("ends_at").toInstant(), row.getString("reason"),
                 row.getString("created_by"), row.getTimestamp("created_at").toInstant(), row.getLong("revision"), revocation);

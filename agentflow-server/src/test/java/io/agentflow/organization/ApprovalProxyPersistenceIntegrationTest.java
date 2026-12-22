@@ -102,7 +102,7 @@ class ApprovalProxyPersistenceIntegrationTest {
         assertCode(() -> create(alternate.id(), start.minusSeconds(1), end.plusSeconds(1)), "APPROVAL_PROXY_OVERLAP");
         create(alternate.id(), end, end.plusSeconds(3600));
         var nextVersion = publish(definition.key());
-        var otherVersion = service.create(admin, nextVersion.id(), principal.id(), substitute.id(), start, end, "新版本独立授权");
+        var otherVersion = service.create(admin, nextVersion.id(), ApprovalProxy.Scope.VERSION, principal.id(), substitute.id(), start, end, "新版本独立授权");
         assertThat(otherVersion.definitionId()).isNotEqualTo(value.definitionId());
         assertThat(proxies.list(admin.tenantId(), principal.id(), "", 10)).hasSize(3);
         assertThat(proxies.list(admin.tenantId(), alternate.id(), "", 10)).hasSize(1);
@@ -113,16 +113,16 @@ class ApprovalProxyPersistenceIntegrationTest {
 
     @Test
     void requiresAdministratorInitializedDirectoryPublishedTenantScopeAndBothEligiblePeople() {
-        assertCode(() -> service.create(new Actor(admin.tenantId(), "ordinary", Set.of("APPROVER")), definition.id(),
+        assertCode(() -> service.create(new Actor(admin.tenantId(), "ordinary", Set.of("APPROVER")), definition.id(), ApprovalProxy.Scope.VERSION,
                 principal.id(), substitute.id(), start, end, "无管理权限"), "FORBIDDEN");
-        assertCode(() -> service.create(new Actor("uninitialized", "admin", Set.of("ADMIN")), definition.id(),
+        assertCode(() -> service.create(new Actor("uninitialized", "admin", Set.of("ADMIN")), definition.id(), ApprovalProxy.Scope.VERSION,
                 principal.id(), substitute.id(), start, end, "未初始化"), "ORGANIZATION_NOT_INITIALIZED");
         var draft = definitions.create(admin.tenantId(), "draft-" + UUID.randomUUID(), "草稿", definition.graph());
-        assertCode(() -> service.create(admin, draft.id(), principal.id(), substitute.id(), start, end, "不能代理草稿"), "APPROVAL_PROXY_DEFINITION_REQUIRED");
+        assertCode(() -> service.create(admin, draft.id(), ApprovalProxy.Scope.VERSION, principal.id(), substitute.id(), start, end, "不能代理草稿"), "APPROVAL_PROXY_DEFINITION_REQUIRED");
         Actor other = new Actor("foreign-" + UUID.randomUUID(), "admin", Set.of("ADMIN"));
         organization.initialize(other);
         var foreignPerson = organization.createPerson(other, "other", "其他租户", true, true);
-        assertCode(() -> service.create(other, definition.id(), foreignPerson.id(), substitute.id(), start, end, "跨租户流程"), "APPROVAL_PROXY_DEFINITION_REQUIRED");
+        assertCode(() -> service.create(other, definition.id(), ApprovalProxy.Scope.VERSION, foreignPerson.id(), substitute.id(), start, end, "跨租户流程"), "APPROVAL_PROXY_DEFINITION_REQUIRED");
         assertCode(() -> create(foreignPerson.id(), start, end), "APPROVAL_PROXY_PERSON_REQUIRED");
         organization.updatePerson(admin, substitute.id(), substitute.displayName(), true, false, 1);
         assertCode(() -> create(substitute.id(), start, end), "APPROVAL_PROXY_PERSON_REQUIRED");
@@ -134,7 +134,7 @@ class ApprovalProxyPersistenceIntegrationTest {
     @Test
     void changingEitherParticipantsEligibilityImmediatelyRemovesActiveLookupAndNoProxyChainIsExpanded() {
         create(substitute.id(), start, end);
-        service.create(admin, definition.id(), substitute.id(), alternate.id(), start, end, "仅代理其本人任务");
+        service.create(admin, definition.id(), ApprovalProxy.Scope.VERSION, substitute.id(), alternate.id(), start, end, "仅代理其本人任务");
         assertThat(proxies.activeForSubstitute(admin.tenantId(), alternate.subject(), start))
                 .extracting(ApprovalProxyRepository.ActiveProxy::principalSubject).containsExactly(substitute.subject());
         organization.updatePerson(admin, substitute.id(), substitute.displayName(), false, true, 1);
@@ -250,7 +250,7 @@ class ApprovalProxyPersistenceIntegrationTest {
     }
 
     private ApprovalProxy create(UUID substituteId, Instant from, Instant to) {
-        return service.create(admin, definition.id(), principal.id(), substituteId, from, to, "休假代办");
+        return service.create(admin, definition.id(), ApprovalProxy.Scope.VERSION, principal.id(), substituteId, from, to, "休假代办");
     }
 
     private List<ApprovalProxyRepository.ActiveProxy> active(Instant at) {

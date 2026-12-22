@@ -29,6 +29,10 @@
         SELECT * FROM approval_definition WHERE tenant_id=#{tenantId} AND process_key=#{key} AND version=#{version} AND status='PUBLISHED'
     </select>
 
+    <select id="findPublishedVersions" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT * FROM approval_definition WHERE tenant_id=#{tenantId} AND process_key=#{key} AND status='PUBLISHED' ORDER BY version
+    </select>
+
     <select id="lockPublished" resultType="io.agentflow.mybatis.SqlRow">
         SELECT * FROM approval_definition WHERE tenant_id=#{tenantId} AND process_key=#{key} AND version=#{version} AND status='PUBLISHED' FOR UPDATE
     </select>

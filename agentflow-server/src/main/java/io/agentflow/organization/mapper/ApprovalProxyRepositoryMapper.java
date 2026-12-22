@@ -20,6 +20,7 @@ public interface ApprovalProxyRepositoryMapper {
             @Param("tenantId") String tenantId,
             @Param("id") String id,
             @Param("definitionId") String definitionId,
+            @Param("scope") String scope,
             @Param("principalId") String principalId,
             @Param("substituteId") String substituteId,
             @Param("startsAt") Timestamp startsAt,
@@ -42,6 +43,7 @@ public interface ApprovalProxyRepositoryMapper {
     List<Boolean> overlaps(
             @Param("tenantId") String tenantId,
             @Param("definitionId") String definitionId,
+            @Param("scope") String scope,
             @Param("principalId") String principalId,
             @Param("startsAt") Timestamp startsAt,
             @Param("endsAt") Timestamp endsAt);
@@ -73,4 +75,11 @@ public interface ApprovalProxyRepositoryMapper {
             @Param("tenantId") String tenantId,
             @Param("id") String id,
             @Param("lock") boolean lock);
+
+    /** 查找可担任代理人的在用审批人。 */
+    List<SqlRow> candidates(@Param("tenantId") String tenantId, @Param("pattern") String pattern,
+            @Param("excludedId") String excludedId, @Param("limit") int limit);
+
+    /** 查找每个流程的最新发布版本。 */
+    List<SqlRow> processes(@Param("tenantId") String tenantId, @Param("pattern") String pattern, @Param("limit") int limit);
 }

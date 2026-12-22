@@ -16,6 +16,7 @@ import io.agentflow.definition.DefinitionModels.DefinitionDraft;
 import io.agentflow.definition.DefinitionModels.DraftStatus;
 import io.agentflow.definition.DefinitionModels.NodeType;
 import io.agentflow.expense.ExpenseProcessPolicy;
+import io.agentflow.organization.ApprovalProxy;
 import io.agentflow.organization.ApprovalProxyRepository;
 import io.agentflow.organization.ApprovalProxyRepository.ActiveProxy;
 import io.agentflow.organization.ApprovalProxyUse;
@@ -90,10 +91,15 @@ public class FlowableApprovalProxyAccess {
         var grants = new ArrayList<GrantScope>();
         for (var active : proxies.activeForSubstitute(tenantId, recipient, observedAt)) {
             var definition = definitions.findById(tenantId, active.proxy().definitionId()).orElse(null);
-            if (definition == null || definition.status() != DraftStatus.PUBLISHED || definition.version() > Integer.MAX_VALUE) continue;
-            var nativeDefinition = engineDefinitions.createProcessDefinitionQuery().processDefinitionTenantId(tenantId)
-                    .processDefinitionKey(definition.key()).processDefinitionVersion((int) definition.version()).singleResult();
-            if (nativeDefinition != null) grants.add(new GrantScope(active, definition, nativeDefinition.getId()));
+            if (definition == null || definition.status() != DraftStatus.PUBLISHED) continue;
+            var covered = active.proxy().scope() == ApprovalProxy.Scope.PROCESS
+                    ? definitions.findPublishedVersions(tenantId, definition.key()) : List.of(definition);
+            for (var version : covered) {
+                if (version.version() > Integer.MAX_VALUE) continue;
+                var nativeDefinition = engineDefinitions.createProcessDefinitionQuery().processDefinitionTenantId(tenantId)
+                        .processDefinitionKey(version.key()).processDefinitionVersion((int) version.version()).singleResult();
+                if (nativeDefinition != null) grants.add(new GrantScope(active, version, nativeDefinition.getId()));
+            }
         }
         return List.copyOf(grants);
     }

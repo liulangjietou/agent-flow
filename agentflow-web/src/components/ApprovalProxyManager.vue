@@ -166,7 +166,7 @@ onUnmounted(() => { active = false; cancelReads() })
 
 <template>
   <section class="content proxy-manager" aria-label="审批代理管理">
-    <div class="page-heading"><div><small class="eyebrow">组织与人员</small><h1>审批代理</h1><p>为一个已发布流程版本指定代理人，保留原审批责任和有效期限。</p></div><button class="primary" :disabled="locked" @click="openCreate">新建代理</button></div>
+    <div class="page-heading"><div><small class="eyebrow">组织与人员</small><h1>审批代理</h1><p>为一个已发布流程指定代理人，保留原审批责任和有效期限。</p></div><button class="primary" :disabled="locked" @click="openCreate">新建代理</button></div>
     <p class="proxy-note">代理人仍需自己的审批角色和当前任务权限。原审批人、代理范围及起止时间保存后保持不变；提前结束请撤销。</p>
     <p v-if="denied" class="proxy-error" role="alert">当前账号不能管理审批代理，已清除页面中的人员与授权详情。</p>
     <div class="proxy-tools">
@@ -181,7 +181,7 @@ onUnmounted(() => { active = false; cancelReads() })
         <p v-if="loading.list" role="status">正在读取代理记录…</p><p v-if="errors.list" class="proxy-error" role="alert">{{ errors.list }}</p>
         <button v-for="row in rows" :key="row.proxy.id" class="proxy-row" :aria-pressed="selectedId === row.proxy.id && !formOpen" :disabled="sending" @click="inspect(row.proxy.id)">
           <span class="proxy-people"><strong>{{ row.principal.displayName }}</strong><span aria-hidden="true">→</span><strong>{{ row.substitute.displayName }}</strong></span>
-          <span>{{ row.definitionName }} · v{{ row.definitionVersion }}</span><span class="proxy-row-period">{{ time(row.proxy.startsAt) }}<br />至 {{ time(row.proxy.endsAt) }}</span>
+          <span>{{ row.definitionName }} · {{ row.proxy.scope === 'PROCESS' ? '全部版本' : 'v' + row.definitionVersion }}</span><span class="proxy-row-period">{{ time(row.proxy.startsAt) }}<br />至 {{ time(row.proxy.endsAt) }}</span>
           <span class="proxy-status" :class="row.status.toLowerCase()">{{ proxyStatuses[row.status] }} · {{ time(row.observedAt) }} 读取</span>
         </button>
         <p v-if="!rows.length && !loading.list && !errors.list" class="proxy-note">{{ appliedPerson ? '该人员暂无代理记录，可更换筛选条件。' : '暂无代理记录。请先准备双方人员和已发布版本，再新建代理。' }}</p>
@@ -194,6 +194,7 @@ onUnmounted(() => { active = false; cancelReads() })
           <form class="proxy-form" @submit.prevent="create">
             <label>流程版本<select v-model="form.definitionId" :disabled="locked || loading.options" required><option value="">请选择一个已发布版本</option><option v-if="form.definitionId && !definitions.some(value => value.id === form.definitionId)" :value="form.definitionId" disabled>原选择尚未载入，请重新核对</option><option v-for="definition in definitions" :key="definition.id" :value="definition.id">{{ definition.name }} · {{ definition.key }} · v{{ definition.version }}{{ definition.startEnabled ? '' : '（已停用新发起）' }}</option></select></label>
             <button v-if="definitionsNext" type="button" class="quiet" :disabled="locked || loading.options" @click="searchDefinitions(true)">加载更多流程版本</button>
+            <label class="proxy-check"><input v-model="form.allVersions" type="checkbox" :disabled="locked" />覆盖这个流程的全部版本（包括以后发布的版本）</label>
             <div class="proxy-pair"><label>原审批人<select v-model="form.principalId" :disabled="locked || loading.options" required><option value="">请选择原审批人</option><option v-for="person in eligiblePeople" :key="person.id" :value="person.id">{{ person.displayName }} · {{ person.subject }}</option></select></label><label>代理人<select v-model="form.substituteId" :disabled="locked || loading.options" required><option value="">请选择代理人</option><option v-for="person in eligiblePeople" :key="person.id" :value="person.id" :disabled="person.id === form.principalId">{{ person.displayName }} · {{ person.subject }}</option></select></label></div>
             <button v-if="peopleNext" type="button" class="quiet" :disabled="locked || loading.options" @click="morePeople">加载更多人员选项</button>
             <p class="proxy-note">只列出在用且具备本地审批资格的人员；身份源角色仍需在实际办理时核对。</p>
@@ -211,7 +212,7 @@ onUnmounted(() => { active = false; cancelReads() })
           <p v-if="errors.detail" class="proxy-error" role="alert">{{ errors.detail }}</p>
           <template v-if="detail">
             <div class="proxy-identity"><div><small>原审批人</small><strong>{{ detail.principal.displayName }}</strong><span>{{ detail.principal.subject }}</span></div><span aria-hidden="true">→</span><div><small>代理人</small><strong>{{ detail.substitute.displayName }}</strong><span>{{ detail.substitute.subject }}</span></div></div>
-            <p><strong>{{ detail.definitionName }} · v{{ detail.definitionVersion }}</strong><br /><span class="proxy-note">{{ detail.processKey }}</span></p>
+            <p><strong>{{ detail.definitionName }} · {{ detail.proxy.scope === 'PROCESS' ? '全部版本' : 'v' + detail.definitionVersion }}</strong><br /><span class="proxy-note">{{ detail.processKey }}</span></p>
             <div class="proxy-period"><strong>{{ proxyStatuses[detail.status] }} · 读取于 {{ time(detail.observedAt) }}</strong><span>{{ time(detail.proxy.startsAt) }}</span><span>至 {{ time(detail.proxy.endsAt) }}</span></div>
             <p v-if="!detail.principal.approvalEligible || !detail.substitute.approvalEligible" class="proxy-warning">至少一方当前不具备本地审批资格，不能依此代理办理任务。</p>
             <p class="proxy-note">期限内仍需核对当前任务、职责分离、会签独立性和本人权限。</p>

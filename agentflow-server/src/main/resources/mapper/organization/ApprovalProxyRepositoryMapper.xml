@@ -3,8 +3,8 @@
 <mapper namespace="io.agentflow.organization.mapper.ApprovalProxyRepositoryMapper">
     <insert id="insert">
         INSERT INTO organization_approval_proxy
-        (tenant_id,id,definition_id,principal_id,substitute_id,starts_at,ends_at,reason,created_by,created_at,revision,trace_id)
-        VALUES (#{tenantId},#{id},#{definitionId},#{principalId},#{substituteId},#{startsAt},#{endsAt},#{reason},#{createdBy},#{createdAt},1,#{traceId})
+        (tenant_id,id,definition_id,scope,principal_id,substitute_id,starts_at,ends_at,reason,created_by,created_at,revision,trace_id)
+        VALUES (#{tenantId},#{id},#{definitionId},#{scope},#{principalId},#{substituteId},#{startsAt},#{endsAt},#{reason},#{createdBy},#{createdAt},1,#{traceId})
     </insert>
 
     <update id="revoke">
@@ -13,8 +13,12 @@
     </update>
 
     <select id="overlaps" resultType="Boolean">
-        SELECT EXISTS(SELECT 1 FROM organization_approval_proxy WHERE tenant_id=#{tenantId} AND definition_id=#{definitionId}
-        AND principal_id=#{principalId} AND revoked_at IS NULL AND starts_at&lt;#{startsAt} AND ends_at&gt;#{endsAt})
+        SELECT EXISTS(SELECT 1 FROM organization_approval_proxy p
+        JOIN approval_definition existing ON existing.tenant_id=p.tenant_id AND existing.id=p.definition_id
+        JOIN approval_definition proposed ON proposed.tenant_id=p.tenant_id AND proposed.id=#{definitionId}
+        WHERE p.tenant_id=#{tenantId} AND p.principal_id=#{principalId} AND p.revoked_at IS NULL
+        AND p.starts_at&lt;#{startsAt} AND p.ends_at&gt;#{endsAt} AND existing.process_key=proposed.process_key
+        AND (existing.id=proposed.id OR p.scope='PROCESS' OR #{scope}='PROCESS'))
     </select>
 
     <select id="list" resultType="io.agentflow.mybatis.SqlRow">
@@ -34,6 +38,18 @@
         AND p.revoked_at IS NULL AND p.created_at&lt;=#{observedAt} AND p.starts_at&lt;=#{startsAt} AND p.ends_at&gt;#{endsAt}
         ORDER BY p.id
     </select>
+    <select id="candidates" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT id,display_name FROM organization_person WHERE tenant_id=#{tenantId} AND active=TRUE AND approval_eligible=TRUE
+        AND id&lt;&gt;#{excludedId} AND LOWER(display_name) LIKE #{pattern} ESCAPE '!' ORDER BY display_name,id LIMIT #{limit}
+    </select>
+
+    <select id="processes" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT d.id,d.process_key,d.name,d.version FROM approval_definition d WHERE d.tenant_id=#{tenantId} AND d.status='PUBLISHED'
+        AND d.version=(SELECT MAX(latest.version) FROM approval_definition latest
+            WHERE latest.tenant_id=d.tenant_id AND latest.process_key=d.process_key AND latest.status='PUBLISHED')
+        AND (LOWER(d.name) LIKE #{pattern} ESCAPE '!' OR LOWER(d.process_key) LIKE #{pattern} ESCAPE '!') ORDER BY d.name,d.id LIMIT #{limit}
+    </select>
+
     <select id="findForAccess" resultType="io.agentflow.mybatis.SqlRow">
         SELECT p.* FROM organization_approval_proxy p WHERE tenant_id=#{tenantId} AND id=#{id}
         <if test="lock"><choose><when test="_databaseId == &quot;postgresql&quot;"> FOR NO KEY UPDATE</when><otherwise> FOR UPDATE</otherwise></choose></if>
