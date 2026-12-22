@@ -127,6 +127,10 @@ public class FlowableProcessRuntimeAdapter implements ProcessRuntimePort {
             org.flowable.engine.runtime.ProcessInstance instance = runtimeService
                     .createProcessInstanceBuilder().processDefinitionId(definition.getId())
                     .businessKey(command.businessNo()).tenantId(command.tenantId()).variables(variables).start();
+            // 发布检查上线前的版本仍可能走到无审批路径；此时整体回滚，不把申请留在没有实例的审批中状态。
+            if (runtimeService.createProcessInstanceQuery().processInstanceId(instance.getId()).count() == 0) {
+                throw new DomainException(ErrorCode.APPROVAL_PATH_REQUIRED, "The submitted values lead to an end without any approval");
+            }
             // 会签会同时产生多张待办；兼容端口只提供首个标识，不把它作为全部运行任务。
             List<Task> firstTasks = taskService.createTaskQuery().processInstanceId(instance.getId())
                     .orderByTaskCreateTime().asc().orderByTaskId().asc().listPage(0, 1);

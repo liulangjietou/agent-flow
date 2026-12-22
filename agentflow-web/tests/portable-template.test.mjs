@@ -241,8 +241,8 @@ test('导入导出保留条件语言版本，未知或强制转换版本拒绝',
   }
 })
 
-test('区间遗漏可导入待修正草稿，结构错误仍阻止导入', async () => {
-  let errors=['BRANCH_COVERAGE_GAP:route']
+test('区间遗漏和缺少审批路径可导入待修正草稿，结构错误仍阻止导入', async () => {
+  let errors=['BRANCH_COVERAGE_GAP:route','APPROVAL_PATH_REQUIRED:end']
   const review=new PortableTemplateReview(async()=>({errors,branchDiagnostics:[]}))
   await review.read(file(serializePortableTemplate(source())));await review.check()
   assert.equal(review.canImport,true)

@@ -433,6 +433,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       NOTIFICATION_BINDING_UNAVAILABLE: '原收件绑定不可用或已经变更，不能把旧提醒改投新地址。',
       NOTIFICATION_DUPLICATE_ACK_REQUIRED: '接收方可能已经收到，请明确确认可能重复后再重试。',
       COUNTERSIGN_ASSIGNMENT_FIXED: '会签任务不能转交、释放或重新领取；可委派协助后回交，或使用独立加减签入口。',
+      APPROVAL_PATH_REQUIRED: '按当前填写内容，此流程不经任何审批就会结束，申请未提交。请联系流程管理员补齐审批步骤并发布新版本。',
       COUNTERSIGN_NO_MEMBERS: '会签节点当前没有有效审批人，本次操作未生效，请联系管理员补齐审批名单。',
       APPROVAL_RESPONSIBILITY_NO_MEMBERS: '按职责分离规则排除冲突人员后无人可办，本次操作未生效。请联系流程管理员核对审批名单。',
       APPROVAL_RESPONSIBILITY_CONFLICT: '所选人员与本节点的职责分离规则冲突，请重新选择。',

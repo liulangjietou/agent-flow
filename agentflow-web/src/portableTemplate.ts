@@ -191,9 +191,9 @@ export class PortableTemplateReview {
     } finally { clearTimeout(timeout); if (generation === this.generation) { this.loading = false; this.controller = null } }
   }
 
-  /** 缺失租户引用或区间遗漏允许创建待配置草稿，发布仍须重新通过检查。 */
+  /** 缺失租户引用、区间遗漏或缺少审批路径允许创建待配置草稿，发布仍须重新通过检查。 */
   get canImport() {
-    const repairable = ['COPY_RECIPIENT_UNAVAILABLE:', 'ESCALATION_RECIPIENT_UNAVAILABLE:', 'ASSIGNEE_NOT_AVAILABLE:', 'FORM_ASSIGNEE_OPTION_UNAVAILABLE:', 'DEADLINE_CALENDAR_UNAVAILABLE:', 'BRANCH_COVERAGE_GAP:']
+    const repairable = ['COPY_RECIPIENT_UNAVAILABLE:', 'ESCALATION_RECIPIENT_UNAVAILABLE:', 'ASSIGNEE_NOT_AVAILABLE:', 'FORM_ASSIGNEE_OPTION_UNAVAILABLE:', 'DEADLINE_CALENDAR_UNAVAILABLE:', 'BRANCH_COVERAGE_GAP:', 'APPROVAL_PATH_REQUIRED:']
     return this.reviewed && !!this.value && !this.loading && this.errors.every(error => repairable.some(prefix => error.startsWith(prefix)))
   }
 }

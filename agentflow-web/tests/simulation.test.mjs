@@ -49,6 +49,7 @@ test('历史流程测试 JSON 限制结构并防止把不精确数字默认为�
   assert.deepEqual(parseSimulationValues('{"amount":"999999999999999999.12","urgent":true,"other":null}'), { amount: '999999999999999999.12', urgent: true, other: null })
   for (const raw of ['[]', 'null', '{', '{"a":{}}', '{"a":[]}', '{"a":9007199254740993}', '{"a":1.5}']) assert.throws(() => parseSimulationValues(raw))
   assert.equal(parseSimulationValues('{"a":10}').a, 10)
+  assert.deepEqual(simulationIssue('APPROVAL_PATH_REQUIRED:end'), { label: '此结束路径不经过任何人工审批，请在到达结束节点前加入审批步骤', target: 'end' })
   assert.deepEqual(simulationIssue('NODE_DEAD_END:node:part'), { label: '节点没有后续路径', target: 'node:part' })
   assert.equal(simulationIssue('GRAPH_LOOP').target, '')
   assert.equal(simulationIssue('toString').label, 'toString')
