@@ -1107,6 +1107,7 @@ export const api = {
   taskRecipients: (taskId: string, signal: AbortSignal) => request<string[]>(`/tasks/${encodeURIComponent(taskId)}/recipients`, { signal }),
   taskRouting: (taskId: string, signal: AbortSignal) => request<unknown>(`/tasks/${encodeURIComponent(taskId)}/routing`, { signal, cache: 'no-store' }),
   taskFields: (taskId: string, signal: AbortSignal) => request<unknown>(`/tasks/${encodeURIComponent(taskId)}/fields`, { signal, cache: 'no-store' }),
+  previewTaskFields: (taskId: string, body: TaskFieldsInput, signal: AbortSignal) => request<unknown>(`/tasks/${encodeURIComponent(taskId)}/fields/preview`, { method: 'POST', body: JSON.stringify(body), signal, cache: 'no-store' }),
   fillTaskFields: (taskId: string, body: TaskFieldsInput) => write<TaskFieldsReceipt>(`/tasks/${encodeURIComponent(taskId)}/fields`, 'POST', '填写审批节点字段', body),
   fieldChanges: (id: string, signal: AbortSignal) => request<unknown>(`/applications/${encodeURIComponent(id)}/field-changes`, { signal, cache: 'no-store' }),
   returnTaskToNode: (taskId: string, body: TaskReturnInput) => write<TaskRoutingReceipt>(`/tasks/${encodeURIComponent(taskId)}/return-to-node`, 'POST', '退回到指定节点', body),
