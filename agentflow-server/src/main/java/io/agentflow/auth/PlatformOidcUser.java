@@ -12,7 +12,7 @@ import org.springframework.security.oauth2.core.oidc.OidcUserInfo;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 
 /**
- * 会话中的已验证企业身份；不保存 access token、refresh token 或用户密码。
+ * 会话中的已验证企业身份；不保存 access token 或用户密码，启用续期时 refresh token 由会话单独保存。
  * @author owlzhangfq@gmail.com
  */
 public record PlatformOidcUser(OidcIdToken idToken, String tenantId, String userId, Set<String> roles)

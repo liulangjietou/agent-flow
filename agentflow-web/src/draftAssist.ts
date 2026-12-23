@@ -39,7 +39,7 @@ function summary(value: unknown): value is DraftAssistSummary {
     && ownValue(versions, value.status) === value.version && time(value.createdAt)
 }
 function safeField(field: FormField): boolean {
-  return !field.sensitive && field.type !== 'ATTACHMENT' && (field.type !== 'TABLE' || !!field.columns?.every(safeField))
+  return !field.sensitive && !['ATTACHMENT', 'PERSON', 'DEPARTMENT'].includes(field.type) && field.visibleWhen == null && field.calculation == null && (field.type !== 'TABLE' || !!field.columns?.every(safeField))
 }
 function schema(value: unknown): value is FormSchema {
   if (!object(value) || !Array.isArray(value.fields)) return false

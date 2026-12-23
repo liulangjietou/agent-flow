@@ -23,5 +23,6 @@ public interface DefinitionCatalogAdapterMapper {
             @Param("hasProcessKey") boolean hasProcessKey,
             @Param("hasVersion") boolean hasVersion,
             @Param("hasBeforeTime") boolean hasBeforeTime,
+            @Param("excludedKeys") List<String> excludedKeys,
             @Param("parameters") Object[] parameters);
 }

@@ -16,9 +16,14 @@ export function formAssigneeParts(rule: string) {
   return { fieldKey: parts[0] ?? '', relation: parts.slice(1).join(':') }
 }
 
-/** 表单来源只允许顶层必填单选；保存值在发布时由服务端核对所属租户和组织类型。 */
+/** 表单来源只允许顶层必填且始终显示的单选、人员或部门字段；保存值在发布时由服务端核对所属租户和组织类型。 */
 export function formAssigneeFields(schema?: FormSchema | null) {
-  return (schema?.fields ?? []).filter(field => field.type === 'SELECT' && field.required)
+  return (schema?.fields ?? []).filter(field => ['SELECT', 'PERSON', 'DEPARTMENT'].includes(field.type) && field.required && field.visibleWhen == null)
+}
+
+/** 人员和部门字段只能搭配同类关系；单选选项的类型由服务端核对。 */
+export function formAssigneeRelationsFor(type?: string) {
+  return formAssigneeRelations.filter(relation => type !== 'PERSON' && type !== 'DEPARTMENT' || relation.kind === type)
 }
 
 /** 展示固定业务关系，不把规则语法作为用户名称。 */

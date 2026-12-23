@@ -147,7 +147,7 @@ test('空选项和超量字段有位置明确的提示，legacy与明确空表�
   assert.deepEqual(validateFormSchema({ schemaVersion: 1, fields: [] }), { schema: [], fields: [] })
   const configured = { schemaVersion: 1, fields: [{ key: 'kind', label: '类型', type: 'SELECT', required: false, options: [] }] }
   assert.ok(validateFormSchema(configured).fields[0].options)
-  const crowded = { schemaVersion: 1, fields: Array.from({ length: 51 }, (_, index) => ({ key: `field${index}`, label: '字段', type: 'TEXT', required: false })) }
+  const crowded = { schemaVersion: 1, fields: Array.from({ length: 101 }, (_, index) => ({ key: `field${index}`, label: '字段', type: 'TEXT', required: false })) }
   assert.equal(validateFormSchema(crowded).schema.length, 1)
 })
 

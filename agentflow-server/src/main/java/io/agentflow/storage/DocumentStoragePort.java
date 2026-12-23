@@ -31,6 +31,9 @@ public interface DocumentStoragePort {
     /** 仅当对象明确不存在时返回空，损坏或网络故障仍按异常拒绝。 */
     Optional<byte[]> readIfPresent(LocalDocumentStore.Content file);
 
+    /** 删除从未提交的草稿内容；内容不存在视为已删除，失败只记录，不影响业务删除结果。 */
+    void remove(LocalDocumentStore.Content file);
+
     /** 清理尚未发布的临时暂存文件。 */
     void discard(Path staged);
 

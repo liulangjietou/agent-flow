@@ -2,10 +2,12 @@
 import WorkspaceTabs from './WorkspaceTabs.vue'
 import SubmissionRiskStatus from './SubmissionRiskStatus.vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import FieldChanges from './FieldChanges.vue'
 import RoundDiagram from './RoundDiagram.vue'
 import SubprocessRelations from './SubprocessRelations.vue'
 import type { RelatedRound } from '../subprocessRelations'
 import InstanceControlPanel from './InstanceControlPanel.vue'
+import TaskReassignmentPanel from './TaskReassignmentPanel.vue'
 import type { InstanceControlView } from '../instanceControl'
 import ExpenseDetail from './ExpenseDetail.vue'
 import ExpensePlanDetail from './ExpensePlanDetail.vue'
@@ -77,6 +79,7 @@ let returnFocus: HTMLElement | null = null
 const statusLabels: Record<string, string> = { DRAFT: '草稿', IN_APPROVAL: '审批中', RETURNED: '已退回', WITHDRAWN: '已撤回', REJECTED: '已驳回', APPROVED: '已批准', CANCELLED: '已作废', REVOKED: '已撤销' }
 const canEdit = computed(() => !application.value?.businessReference && application.value?.createdBy === props.userId && ['DRAFT', 'RETURNED', 'WITHDRAWN'].includes(application.value.status))
 const canWithdraw = computed(() => !application.value?.businessReference && application.value?.createdBy === props.userId && application.value.status === 'IN_APPROVAL' && !runtimeBlocked.value && !runtimeBusy.value)
+const canUrge = computed(() => application.value?.createdBy === props.userId && application.value.status === 'IN_APPROVAL' && !runtimeBlocked.value && !runtimeBusy.value)
 const conclusionLabel = computed(() => application.value?.status === 'WITHDRAWN' ? '撤回说明' : '退回原因')
 const dirty = computed(() => application.value !== null && fieldsSnapshot() !== initialFields.value)
 const relatedNavigationLocked = computed(() => loading.value || saving.value || uploading.value || expenseBusy.value || signatureBusy.value || signatureDirty.value || draftAssistBusy.value || draftAssistDirty.value || runtimeBusy.value || writesBlocked.value || dirty.value || withdrawalOpen.value || cancellationOpen.value)
@@ -240,6 +243,8 @@ async function cancelApplication() {
     await nextTick(); (cancellationOpen.value ? cancellationInput.value : dialog.value)?.focus()
   }
 }
+/** 草稿已不存在，先刷新列表再关闭详情。 */
+function draftDeleted() { emit('changed'); emit('close') }
 function trapFocus(event: KeyboardEvent) {
   if (event.key === 'Escape') { event.preventDefault(); close(); return }
   if (event.key !== 'Tab' || !dialog.value) return
@@ -281,6 +286,7 @@ onUnmounted(() => { initiatorRequirements.clear(); returnFocus?.focus() })
         <div class="record-meta"><span class="status-chip">{{ stateLabel(application.status) }}</span><span>第 {{ application.roundNo }} 轮</span><span>{{ application.businessNo }}</span></div>
         <p class="record-binding">{{ application.processKey }} · v{{ application.definitionVersion }} · 申请人 {{ application.createdBy }}</p>
         <InstanceControlPanel v-if="application.status === 'IN_APPROVAL'" :application-id="application.id" :round-no="application.roundNo" :version="application.version" :scope-key="scopeKey" :locked="saving || expenseBusy || writesBlocked" @state="runtimeUpdated" @busy="runtimeBusy = $event" @changed="load(); emit('changed')" />
+        <TaskReassignmentPanel v-if="application.status === 'IN_APPROVAL' && runtimeState?.canReassign && !runtimeBlocked" :application-id="application.id" :round-no="application.roundNo" :version="application.version" :scope-key="scopeKey" :locked="saving || expenseBusy || writesBlocked" @busy="runtimeBusy = $event" @changed="load(); emit('changed')" />
         <div v-if="['RETURNED', 'WITHDRAWN'].includes(application.status)" class="return-context">
           <strong>{{ conclusionLabel }}</strong><p>{{ conclusionReason }}</p>
           <small v-if="currentRound?.completedBy">{{ currentRound.completedBy }}<template v-if="currentRound.completedAt"> · {{ timeLabel(currentRound.completedAt) }}</template></small>
@@ -304,7 +310,7 @@ onUnmounted(() => { initiatorRequirements.clear(); returnFocus?.focus() })
           <dl v-if="!application.formSchema && extraFields.length" class="payload-list"><template v-for="[key, value] in extraFields" :key="key"><dt>{{ fieldLabel(key) }}</dt><dd>{{ valueLabel(value) }}</dd></template></dl>
           <div class="record-actions"><span>{{ dirty ? '有未保存的修改' : '当前内容已保存' }}</span><button type="button" class="secondary" :disabled="uploading || saving || draftAssistBusy || draftAssistDirty || writesBlocked || !dirty || cancellationOpen" @click="save()">保存修改</button><button class="primary" :disabled="uploading || saving || draftAssistBusy || draftAssistDirty || writesBlocked || cancellationOpen">{{ saving ? '处理中…' : application.status === 'DRAFT' ? '提交申请' : '重新提交审批' }}</button></div>
         </form>
-        <template v-else><h3 class="record-section-title">{{ application.title }}</h3><FormFields :schema="application.formSchema" :model-value="application.payload" :attachment-context="{ applicationId: application.id, scopeKey }" readonly /><p class="unavailable">{{ application.createdBy !== userId ? '只有申请人可在草稿、退回或撤回状态下修改内容。' : '当前申请不可编辑，可查看下方提交记录。' }}</p></template>
+        <template v-else><h3 class="record-section-title">{{ application.title }}</h3><FormFields :schema="application.formSchema" :model-value="application.payload" :attachment-context="{ applicationId: application.id, scopeKey }" readonly /><p class="unavailable">{{ application.createdBy !== userId ? '只有申请人可在草稿、退回或撤回状态下修改内容。' : '当前申请不可编辑，可查看下方提交记录。' }}</p><FieldChanges v-if="application.formSchema" :application-id="application.id" :scope-key="scopeKey" :version="application.version" /></template>
         <DraftAssistPanel v-if="!application.businessReference && application.formSchema && application.createdBy === userId" :application-id="application.id" :scope-key="scopeKey" :version="application.version" :editable="canEdit" :application-dirty="dirty" :locked="saving || uploading || writesBlocked || cancellationOpen || withdrawalOpen" @busy="draftAssistBusy = $event" @dirty="draftAssistDirty = $event" @saved="draftAssistSaved" />
         <section v-if="canEdit" class="withdrawal-panel" aria-label="作废申请">
           <template v-if="!cancellationOpen">
@@ -318,7 +324,9 @@ onUnmounted(() => { initiatorRequirements.clear(); returnFocus?.focus() })
             <div class="form-actions"><button type="button" class="secondary" :disabled="uploading || saving || writesBlocked" @click="dismissCancellation">暂不作废</button><button class="return" :disabled="uploading || saving || writesBlocked || dirty">{{ saving ? '正在作废…' : '确认作废申请' }}</button></div>
           </form>
         </section>
+        <DraftDeletionPanel v-if="canEdit && application.status === 'DRAFT'" :application-id="application.id" :business-no="application.businessNo" :version="application.version" :disabled="uploading || saving || draftAssistBusy || draftAssistDirty || loading || writesBlocked || cancellationOpen" @busy="saving = $event" @deleted="draftDeleted" />
         <p v-if="application.status === 'CANCELLED'" class="return-context">此申请已作废，不能再修改或提交。作废人、说明和时间可在操作审计中查看。</p>
+        <UrgePanel v-if="canUrge" :application-id="application.id" :version="application.version" :disabled="uploading || saving || writesBlocked || withdrawalOpen" @busy="saving = $event" />
         <section v-if="canWithdraw" class="withdrawal-panel" aria-label="撤回审批">
           <template v-if="!withdrawalOpen"><p>需要修改这份申请？先撤回当前审批，再补正并重新提交。</p><button ref="withdrawalTrigger" type="button" class="return" :disabled="uploading || saving || draftAssistBusy || draftAssistDirty || writesBlocked" @click="openWithdrawal">撤回审批</button></template>
           <form v-else @submit.prevent="withdraw">

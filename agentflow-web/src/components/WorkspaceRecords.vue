@@ -8,7 +8,7 @@ const emit = defineEmits<{ open: [id: string]; create: [] }>()
 const query = reactive(new WorkspaceRecordsQuery((mode, filters, signal) => mode === 'handled' ? api.workspaceHandled(filters, signal) : api.workspaceApplications(filters, signal)))
 const text = ref(''), filter = ref('')
 const statusLabels: Record<string, string> = { DRAFT: '草稿', IN_APPROVAL: '审批中', RETURNED: '已退回', WITHDRAWN: '已撤回', REJECTED: '已驳回', APPROVED: '已批准', CANCELLED: '已作废', REVOKED: '已撤销' }
-const actions: Record<string, string> = { APPROVE: '批准', RETURN: '退回', REJECT: '驳回', TRANSFER: '转交', DELEGATE: '委派', RESOLVE: '回交', ADD_SIGNER: '增加会签人', REMOVE_SIGNER: '移除会签人' }
+const actions: Record<string, string> = { APPROVE: '批准', RETURN: '退回', REJECT: '驳回', TRANSFER: '转交', DELEGATE: '委派', RESOLVE: '回交', RETURN_TO_NODE: '退回到指定节点', APPEND_APPROVER: '同意并追加审批人', VOTE_REJECT: '会签反对票', ADD_SIGNER: '增加会签人', REMOVE_SIGNER: '移除会签人' }
 const heading = computed(() => ({ started: '我发起', drafts: '我的草稿', handled: '已办记录' })[props.mode])
 const description = computed(() => ({ started: '跟进本人发起的每一份申请，查看进度或继续修改。', drafts: '继续填写尚未提交的申请。已退回、已撤回的申请请到“我发起”查看。', handled: '回看本人每次办理的动作与意见，跟进申请当前进度。' })[props.mode])
 const empty = computed(() => ({ started: '还没有发起申请', drafts: '没有待填写的草稿', handled: '还没有办理记录' })[props.mode])

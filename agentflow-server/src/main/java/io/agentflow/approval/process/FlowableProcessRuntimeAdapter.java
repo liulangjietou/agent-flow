@@ -5,6 +5,7 @@ import io.agentflow.approval.model.SubmissionRisk;
 import io.agentflow.observability.DiagnosticContext;
 import io.agentflow.event.EventContractBindings;
 import io.agentflow.approval.service.ProcessRuntimePort;
+import io.agentflow.approval.service.TaskRecipientDirectory;
 import io.agentflow.common.DomainException;
 import io.agentflow.common.JsonUtil;
 import io.agentflow.definition.DefinitionDraftRepository;
@@ -50,6 +51,7 @@ public class FlowableProcessRuntimeAdapter implements ProcessRuntimePort {
     private final ServiceTaskBindings serviceTasks;
     private final ExpenseSelfApprovalBindings expenseSelfApproval;
     private final ExpenseSplitRoutingBindings expenseSplitRouting;
+    private final TaskRecipientDirectory recipients;
     public static final String INITIATOR_CONTEXT = "agentflowInitiatorContext";
     public static final String FORM_ASSIGNEES = "agentflowFormAssignees";
 
@@ -58,7 +60,8 @@ public class FlowableProcessRuntimeAdapter implements ProcessRuntimePort {
                                          TaskService taskService, HistoryService historyService, DefinitionDraftRepository platformDefinitions,
                                          JsonUtil json, EventContractBindings eventContracts, DefinitionInitiatorRequirements initiatorRequirements,
                                          FormAssigneeBindings formAssignees, ServiceTaskBindings serviceTasks,
-                                         ExpenseSelfApprovalBindings expenseSelfApproval, ExpenseSplitRoutingBindings expenseSplitRouting) {
+                                         ExpenseSelfApprovalBindings expenseSelfApproval, ExpenseSplitRoutingBindings expenseSplitRouting,
+                                         TaskRecipientDirectory recipients) {
         this.repositoryService = repositoryService;
         this.runtimeService = runtimeService;
         this.taskService = taskService;
@@ -71,6 +74,7 @@ public class FlowableProcessRuntimeAdapter implements ProcessRuntimePort {
         this.serviceTasks = serviceTasks;
         this.expenseSelfApproval = expenseSelfApproval;
         this.expenseSplitRouting = expenseSplitRouting;
+        this.recipients = recipients;
     }
 
     /** 创建申请时严格解析指定来源，返回不透明定义标识。 */
@@ -127,9 +131,17 @@ public class FlowableProcessRuntimeAdapter implements ProcessRuntimePort {
             org.flowable.engine.runtime.ProcessInstance instance = runtimeService
                     .createProcessInstanceBuilder().processDefinitionId(definition.getId())
                     .businessKey(command.businessNo()).tenantId(command.tenantId()).variables(variables).start();
+            // 发布检查上线前的版本仍可能走到无审批路径；此时整体回滚，不把申请留在没有实例的审批中状态。
+            if (runtimeService.createProcessInstanceQuery().processInstanceId(instance.getId()).count() == 0) {
+                throw new DomainException(ErrorCode.APPROVAL_PATH_REQUIRED, "The submitted values lead to an end without any approval");
+            }
             // 会签会同时产生多张待办；兼容端口只提供首个标识，不把它作为全部运行任务。
             List<Task> firstTasks = taskService.createTaskQuery().processInstanceId(instance.getId())
-                    .orderByTaskCreateTime().asc().orderByTaskId().asc().listPage(0, 1);
+                    .orderByTaskCreateTime().asc().orderByTaskId().asc().list();
+            // 旧规则直接写定审批账号，组织启用后此人可能已停用；提交时明确失败，不派出无人能办的待办。
+            if (firstTasks.stream().anyMatch(task -> task.getAssignee() != null && !recipients.eligible(command.tenantId(), task.getAssignee()))) {
+                throw new DomainException(ErrorCode.ORGANIZATION_NO_APPROVERS, "A fixed approver is no longer eligible");
+            }
             return new StartedProcess(instance.getId(), firstTasks.isEmpty() ? null : firstTasks.get(0).getId(), risk);
         }
     }
@@ -245,7 +257,6 @@ public class FlowableProcessRuntimeAdapter implements ProcessRuntimePort {
     @Transactional
     public String withdraw(WithdrawProcessCommand command) {
         List<ProcessInstance> instances = runtimeService.createProcessInstanceQuery()
-                .active()
                 .variableValueEquals("tenantId", command.tenantId())
                 .variableValueEquals("applicationId", command.applicationId().toString())
                 .variableValueEquals("roundNo", command.roundNo()).listPage(0, 2);
@@ -253,6 +264,8 @@ public class FlowableProcessRuntimeAdapter implements ProcessRuntimePort {
             throw new DomainException(ErrorCode.CONCURRENCY_CONFLICT, "The application round must have exactly one active process instance");
         }
         ProcessInstance instance = instances.get(0);
+        // 暂停不是并发冲突，刷新重试无法解决，需要明确提示申请人等待管理员恢复。
+        if (instance.isSuspended()) throw new DomainException(ErrorCode.INSTANCE_PAUSED, "The approval round is paused");
         requireTenantBinding(instance, command.tenantId());
         if (command.expectedProcessInstanceId() != null
                 && !command.expectedProcessInstanceId().equals(instance.getId())) {

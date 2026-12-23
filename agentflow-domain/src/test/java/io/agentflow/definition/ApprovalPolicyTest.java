@@ -33,6 +33,22 @@ class ApprovalPolicyTest {
     }
 
     @Test
+    void countingRejectionsRequiresAThresholdBelowEveryone() {
+        var voting = ApprovalPolicy.fromProperties(Map.of("approvalMode", "PERCENT", "approvalPercentage", "50", "rejectionPolicy", "VOTE"));
+        assertThat(voting.rejection()).isEqualTo(ApprovalPolicy.RejectionPolicy.VOTE);
+        assertThat(ApprovalPolicy.fromProperties(Map.of("approvalMode", "ANY")).rejection()).isEqualTo(ApprovalPolicy.RejectionPolicy.TERMINATE);
+        for (var invalid : java.util.List.of(Map.of("rejectionPolicy", "VOTE"), Map.of("approvalMode", "ALL", "rejectionPolicy", "VOTE"),
+                Map.of("approvalMode", "ANY", "rejectionPolicy", "IGNORE"))) {
+            assertThatThrownBy(() -> ApprovalPolicy.fromProperties(invalid)).isInstanceOf(DomainException.class);
+        }
+        // 4 人需 2 人同意：第三张反对票才使剩余人数不足。
+        assertThat(new CountersignProgress(4, 0, ApprovalMode.PERCENT, 50, 2, 1).rejectionDecisive()).isFalse();
+        assertThat(new CountersignProgress(4, 0, ApprovalMode.PERCENT, 50, 2, 2).rejectionDecisive()).isTrue();
+        assertThat(new CountersignProgress(4, 1, ApprovalMode.PERCENT, 50, 2).rejectionDecisive()).isTrue();
+        assertThatThrownBy(() -> new CountersignProgress(4, 0, ApprovalMode.PERCENT, 50, 2, 3)).isInstanceOf(DomainException.class);
+    }
+
+    @Test
     void emptyRosterAndProgressMismatchFailClosed() {
         assertThatThrownBy(() -> new ApprovalPolicy(ApprovalMode.ANY, null).requiredApprovals(0)).isInstanceOf(DomainException.class);
         assertThatThrownBy(() -> new CountersignProgress(3, 0, ApprovalMode.PERCENT, 67, 2)).isInstanceOf(DomainException.class);

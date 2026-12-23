@@ -38,14 +38,16 @@ public class DefinitionController {
     private final CurrentActor currentActor;
     private final IdempotencyExecutor idempotency;
     private final DefinitionInitiatorRequirements initiatorRequirements;
+    private final DefinitionStartScopeService startScopes;
 
     /** 创建控制器。 */
     public DefinitionController(DefinitionApplicationService service, CurrentActor currentActor, IdempotencyExecutor idempotency,
-                                DefinitionInitiatorRequirements initiatorRequirements) {
+                                DefinitionInitiatorRequirements initiatorRequirements, DefinitionStartScopeService startScopes) {
         this.service = service;
         this.currentActor = currentActor;
         this.idempotency = idempotency;
         this.initiatorRequirements = initiatorRequirements;
+        this.startScopes = startScopes;
     }
 
     /** 校验设计器图，不落库。 */
@@ -95,9 +97,9 @@ public class DefinitionController {
     @PostMapping("/field-preview")
     public ResponseEntity<FormFieldProjection> fieldPreview(@Valid @RequestBody FieldPreviewRequest request) {
         requireProcessAdmin();
-        request.formSchema().validateDraft(request.values());
+        var values = request.formSchema().validateDraft(request.values());
         return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
-                .body(FormFieldProjection.forNodes(request.formSchema(), request.values(), request.nodeIds()));
+                .body(FormFieldProjection.forNodes(request.formSchema(), values, request.nodeIds()));
     }
 
     /**
@@ -125,7 +127,9 @@ public class DefinitionController {
             throw new DomainException(ErrorCode.FORBIDDEN, "Only published definitions are visible to this role");
         }
         String visibleStatus = canManageDefinitions(actor) ? status : "PUBLISHED";
-        return service.list(actor.tenantId(), visibleStatus).stream().map(DefinitionResponse::from).toList();
+        var excluded = canManageDefinitions(actor) ? List.<String>of() : startScopes.excludedKeys(actor);
+        return service.list(actor.tenantId(), visibleStatus).stream().filter(definition -> !excluded.contains(definition.key()))
+                .map(DefinitionResponse::from).toList();
     }
 
     /** 查询单个流程定义。 */

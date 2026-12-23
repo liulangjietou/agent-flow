@@ -127,14 +127,29 @@ public class S3ObjectStorageClient {
 
     /** 读取完整字节并严格核对长度与 SHA-256 指纹。 */
     public byte[] getObject(LocalDocumentStore.Content file) {
-        return getObjectInternal(file, false)
+        return fetchObject(file)
                 .orElseThrow(() -> new DomainException(ErrorCode.FILE_INTEGRITY_FAILED,
                         "Stored object is missing or differs from its fingerprint"));
     }
 
     /** 对象返回 404 时返回空；其他状态或完整性破坏均抛出异常。 */
     public Optional<byte[]> getObjectIfPresent(LocalDocumentStore.Content file) {
-        return getObjectInternal(file, true);
+        return fetchObject(file);
+    }
+
+    /** 删除从未提交的草稿对象；对象不存在视为已删除，失败只记录，由运维按文件编号清理。 */
+    public void deleteObject(LocalDocumentStore.Content file) {
+        try {
+            HttpRequest request = signedRequest("DELETE", objectKey(file.id()), EMPTY_SHA256, HttpRequest.BodyPublishers.noBody(), false);
+            int status = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+            if (status == 404 || status >= 200 && status < 300) return;
+            LOG.error("S3 deleteObject failed, errorCode={}, status={}, fileId={}", "FILE_REMOVAL_FAILED", status, file.id());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            LOG.error("S3 deleteObject interrupted, errorCode={}, fileId={}", "FILE_REMOVAL_FAILED", file.id(), interrupted);
+        } catch (IOException | RuntimeException failure) {
+            LOG.error("S3 deleteObject IO failed, errorCode={}, fileId={}", "FILE_REMOVAL_FAILED", file.id(), failure);
+        }
     }
 
     /** 轻量级 HEAD 桶探针，用于系统健康检查。 */
@@ -152,7 +167,7 @@ public class S3ObjectStorageClient {
         }
     }
 
-    private Optional<byte[]> getObjectInternal(LocalDocumentStore.Content file, boolean allowMissing) {
+    private Optional<byte[]> fetchObject(LocalDocumentStore.Content file) {
         if (file.size() < 0 || file.size() > LocalDocumentStore.MAX_SUPPORTED_BYTES) {
             throw unavailable();
         }
@@ -163,7 +178,7 @@ public class S3ObjectStorageClient {
             int status = response.statusCode();
             if (status == 404) {
                 try (InputStream ignored = response.body()) { /* 释放连接 */ }
-                return allowMissing ? Optional.empty() : Optional.empty();
+                return Optional.empty();
             }
             if (status < 200 || status >= 300) {
                 try (InputStream ignored = response.body()) { /* 释放连接 */ }

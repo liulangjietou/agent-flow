@@ -24,7 +24,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpMethod;
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -54,15 +53,7 @@ public class BearerAuthFilter extends OncePerRequestFilter {
     private final LocalIdentityService localIdentity;
     private final int maxRequestBodyBytes;
 
-    /** 兼容既有测试构造器。 */
-    public BearerAuthFilter(AuthService authService, CurrentActor currentActor, JsonUtil jsonUtil, OidcProperties oidc,
-                           ObjectProvider<OidcLogoutScopes> logoutScopes, MetricsScrapeAuthentication metrics,
-                           int maxRequestBodyBytes) {
-        this(authService, currentActor, jsonUtil, oidc, logoutScopes, metrics, null, maxRequestBodyBytes);
-    }
-
     /** 创建过滤器；JSON 请求体上限可按部署调整，默认 8 MiB。 */
-    @Autowired
     public BearerAuthFilter(AuthService authService, CurrentActor currentActor, JsonUtil jsonUtil, OidcProperties oidc,
                            ObjectProvider<OidcLogoutScopes> logoutScopes, MetricsScrapeAuthentication metrics,
                            ObjectProvider<LocalIdentityService> localIdentityProvider,
@@ -76,7 +67,7 @@ public class BearerAuthFilter extends OncePerRequestFilter {
         this.oidcActors = new OidcActorMapper(oidc);
         this.logoutScopes = logoutScopes;
         this.metrics = metrics;
-        this.localIdentity = localIdentityProvider == null ? null : localIdentityProvider.getIfAvailable();
+        this.localIdentity = localIdentityProvider.getIfAvailable();
     }
 
     @Override

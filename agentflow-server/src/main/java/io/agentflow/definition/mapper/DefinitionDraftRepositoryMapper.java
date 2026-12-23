@@ -70,4 +70,7 @@ public interface DefinitionDraftRepositoryMapper {
     /** 读取 findAll 所需的持久化事实。 */
     List<SqlRow> findAll2(
             @Param("tenantId") String tenantId, @Param("toUpperCase") Object toUpperCase);
+
+    /** 读取同一流程的全部已发布版本。 */
+    List<SqlRow> findPublishedVersions(@Param("tenantId") String tenantId, @Param("key") String key);
 }

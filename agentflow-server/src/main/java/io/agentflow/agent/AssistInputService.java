@@ -117,7 +117,7 @@ public class AssistInputService {
     }
 
     private boolean sendable(FormSchema.Field original, FormSchema.Field projected) {
-        return original.equals(projected) && !Boolean.TRUE.equals(original.sensitive())
+        return original.withoutRules().equals(projected.withoutRules()) && !Boolean.TRUE.equals(original.sensitive())
                 && original.type() != FormSchema.FieldType.ATTACHMENT && original.type() != FormSchema.FieldType.TABLE;
     }
     private AssistModelPort.Source source(String id, String label, Object value) {

@@ -241,8 +241,8 @@ test('导入导出保留条件语言版本，未知或强制转换版本拒绝',
   }
 })
 
-test('区间遗漏可导入待修正草稿，结构错误仍阻止导入', async () => {
-  let errors=['BRANCH_COVERAGE_GAP:route']
+test('区间遗漏和缺少审批路径可导入待修正草稿，结构错误仍阻止导入', async () => {
+  let errors=['BRANCH_COVERAGE_GAP:route','APPROVAL_PATH_REQUIRED:end']
   const review=new PortableTemplateReview(async()=>({errors,branchDiagnostics:[]}))
   await review.read(file(serializePortableTemplate(source())));await review.check()
   assert.equal(review.canImport,true)
@@ -318,9 +318,7 @@ test('模板预检的非法图元素标识阻止导入，并保留原文件供�
 test('字段敏感标记和节点权限完整往返，错误权限或字符串布尔值拒绝导入', () => {
   const value = source(); value.formSchema.fields[0].sensitive = true; value.formSchema.fields[0].nodeAccess = { review: 'MASKED' }
   assert.deepEqual(parsePortableTemplate(serializePortableTemplate(value)).formSchema, value.formSchema)
-  value.formSchema.fields[0].sensitive = false; value.formSchema.fields[0].nodeAccess = { review: 'EDITABLE' }
-  assert.deepEqual(parsePortableTemplate(serializePortableTemplate(value)).formSchema, value.formSchema)
-  for (const fields of [{ sensitive: 'true' }, { nodeAccess: { review: 'WRITABLE' } }, { nodeAccess: [] }]) {
+  for (const fields of [{ sensitive: 'true' }, { nodeAccess: { review: 'WRITE' } }, { nodeAccess: [] }]) {
     const data = envelope(); Object.assign(data.process.formSchema.fields[0], fields)
     assert.throws(() => parsePortableTemplate(JSON.stringify(data)))
   }

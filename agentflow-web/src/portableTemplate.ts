@@ -1,6 +1,6 @@
 import { readNotificationTexts, type NotificationTexts } from './notificationTexts.js'
 import type { Graph } from './api'
-import { validateFormSchema, type FormSchema } from './formSchema.js'
+import { MAX_FORM_FIELDS, MAX_FORM_OPTIONS, validateFormSchema, type FormSchema } from './formSchema.js'
 import { subprocessFieldKey } from './subprocessDesigner.js'
 import { MAX_RESPONSIBILITY_REFERENCE_TEXT } from './approvalResponsibilities.js'
 import { MAX_DIAGRAM_COORDINATE, MAX_DIAGRAM_WAYPOINTS, nodeRectangle } from './designerLayout.js'
@@ -26,17 +26,23 @@ function list(value: unknown, path: string, max: number): asserts value is unkno
 }
 
 function readField(raw: unknown, column = false) {
-      const f = object(raw, ['key', 'label', 'type', 'required', 'helpText', 'maxLength', 'minimum', 'maximum', 'options', 'columns', 'maxRows', 'sensitive', 'nodeAccess'], ['key', 'label', 'type', 'required'], '字段')
+      const f = object(raw, ['key', 'label', 'type', 'required', 'helpText', 'maxLength', 'minimum', 'maximum', 'options', 'columns', 'maxRows', 'sensitive', 'nodeAccess', 'visibleWhen', 'calculation'], ['key', 'label', 'type', 'required'], '字段')
       text(f.key, '字段标识', 64); text(f.label, '字段名称', 128)
       if (typeof f.required !== 'boolean') throw new Error('字段必填配置必须是布尔值。')
       if (f.helpText != null) text(f.helpText, '填写提示', 1000, true)
       if (f.options != null) {
-        list(f.options, '字段选项', 50)
-        if (f.type !== 'SELECT' && f.options.length) throw new Error('只有单选字段可以配置选项。')
+        list(f.options, '字段选项', MAX_FORM_OPTIONS)
+        if (!['SELECT', 'MULTI_SELECT'].includes(String(f.type)) && f.options.length) throw new Error('只有单选和多选字段可以配置选项。')
         for (const rawOption of f.options) {
           const option = object(rawOption, ['value', 'label'], ['value', 'label'], '选项')
           text(option.value, '选项保存值', 128); text(option.label, '选项名称', 128)
         }
+      }
+      if (f.visibleWhen != null) text(f.visibleWhen, '显示条件', 4000)
+      if (f.calculation != null) {
+        const calculation = object(f.calculation, ['operation', 'operands', 'scale'], ['operation', 'operands'], '自动计算')
+        text(calculation.operation, '计算方式', 16); list(calculation.operands, '计算来源', 20)
+        for (const operand of calculation.operands) text(operand, '计算来源', 129)
       }
       if (column && (f.type === 'TABLE' || f.columns != null)) throw new Error('明细列不能嵌套明细。')
       if (f.columns != null) {
@@ -78,7 +84,7 @@ function process(value: unknown, version: 1 | 2): PortableProcess {
       ? Object.keys(n.properties).filter(key => key.startsWith('serviceInput.') && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key.slice('serviceInput.'.length))) : []
     if (serviceInputs.length > 16) throw new Error('服务任务最多映射 16 个参数。')
     if (inputs.length > 50) throw new Error('子流程最多映射 50 个输入字段。')
-    const properties = object(n.properties, n.type === 'SERVICE_TASK' ? ['x', 'y', 'serviceOperationKey', 'serviceOperationVersion', 'serviceContractDigest', ...serviceInputs] : ['x', 'y', 'assigneeRule', 'recipientRule', 'approvalMode', 'approvalPercentage', 'excludeApplicant', 'differentApproverFrom', 'expenseStage', 'expenseSelfApproval', 'expenseDuplicateApproval', 'expenseSplitRisk', 'expenseSplitWindowDays', 'expenseSplitThreshold', 'expenseSplitCurrency', 'expenseSplitRouting', 'timerDelaySeconds', 'eventContractKey', 'eventContractVersion',
+    const properties = object(n.properties, n.type === 'SERVICE_TASK' ? ['x', 'y', 'serviceOperationKey', 'serviceOperationVersion', 'serviceContractDigest', ...serviceInputs] : ['x', 'y', 'assigneeRule', 'recipientRule', 'approvalMode', 'approvalPercentage', 'rejectionPolicy', 'excludeApplicant', 'differentApproverFrom', 'expenseStage', 'expenseSelfApproval', 'expenseDuplicateApproval', 'expenseSplitRisk', 'expenseSplitWindowDays', 'expenseSplitThreshold', 'expenseSplitCurrency', 'expenseSplitRouting', 'timerDelaySeconds', 'eventContractKey', 'eventContractVersion',
       'deadlineCalendarId', 'deadlineCalendarRevision', 'deadlineWorkingMinutes', 'escalationWorkingMinutes', 'escalationRecipientRule', ...(n.type === 'SUB_PROCESS' ? ['subprocessKey', 'subprocessVersion', ...inputs] : [])], [], '节点配置')
     for (const [key, value] of Object.entries(properties)) {
       text(value, `节点配置 ${key}`, key === 'differentApproverFrom' ? MAX_RESPONSIBILITY_REFERENCE_TEXT : 256)
@@ -105,7 +111,7 @@ function process(value: unknown, version: 1 | 2): PortableProcess {
   }
   if (p.formSchema !== null) {
     const schema = object(p.formSchema, ['schemaVersion', 'fields'], ['schemaVersion', 'fields'], '表单')
-    list(schema.fields, '表单字段', 50)
+    list(schema.fields, '表单字段', MAX_FORM_FIELDS)
     for (const raw of schema.fields) readField(raw)
     const errors = validateFormSchema(p.formSchema as FormSchema)
     const messages = [...errors.schema, ...errors.fields.flatMap(field => Object.values(field))]
@@ -191,9 +197,9 @@ export class PortableTemplateReview {
     } finally { clearTimeout(timeout); if (generation === this.generation) { this.loading = false; this.controller = null } }
   }
 
-  /** 缺失租户引用或区间遗漏允许创建待配置草稿，发布仍须重新通过检查。 */
+  /** 缺失租户引用、区间遗漏或缺少审批路径允许创建待配置草稿，发布仍须重新通过检查。 */
   get canImport() {
-    const repairable = ['COPY_RECIPIENT_UNAVAILABLE:', 'ESCALATION_RECIPIENT_UNAVAILABLE:', 'ASSIGNEE_NOT_AVAILABLE:', 'FORM_ASSIGNEE_OPTION_UNAVAILABLE:', 'DEADLINE_CALENDAR_UNAVAILABLE:', 'BRANCH_COVERAGE_GAP:']
+    const repairable = ['COPY_RECIPIENT_UNAVAILABLE:', 'ESCALATION_RECIPIENT_UNAVAILABLE:', 'ASSIGNEE_NOT_AVAILABLE:', 'FORM_ASSIGNEE_OPTION_UNAVAILABLE:', 'DEADLINE_CALENDAR_UNAVAILABLE:', 'BRANCH_COVERAGE_GAP:', 'APPROVAL_PATH_REQUIRED:']
     return this.reviewed && !!this.value && !this.loading && this.errors.every(error => repairable.some(prefix => error.startsWith(prefix)))
   }
 }

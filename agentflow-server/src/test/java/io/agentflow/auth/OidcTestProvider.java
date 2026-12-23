@@ -51,6 +51,9 @@ public final class OidcTestProvider implements AutoCloseable {
     volatile Object logoutEndpointOverride;
     volatile int logoutRequests;
     volatile String lastLogoutSubject;
+    volatile String refreshMode = "valid";
+    volatile int refreshes;
+    private volatile String refreshToken = "fixture-refresh-0";
     private final java.util.Set<String> logoutReturns = ConcurrentHashMap.newKeySet();
 
     OidcTestProvider() {
@@ -158,6 +161,7 @@ public final class OidcTestProvider implements AutoCloseable {
     private void token(HttpExchange exchange) throws Exception {
         exchanges++;
         Map<String, String> values = parameters(URI.create("http://fixture/?" + new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+        if ("refresh_token".equals(values.get("grant_type"))) { refresh(exchange, values); return; }
         Map<String, String> authorization = codes.remove(values.get("code"));
         String expectedClient = "Basic " + Base64.getEncoder().encodeToString("platform:fixture-secret".getBytes(StandardCharsets.UTF_8));
         String verifier = values.getOrDefault("code_verifier", "");
@@ -179,7 +183,26 @@ public final class OidcTestProvider implements AutoCloseable {
         if (sessionId != null) claims.claim("sid", sessionId);
         SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(), claims.build());
         jwt.sign(new RSASSASigner(mode.equals("signature") ? wrongKey : key));
-        respond(exchange, 200, Map.of("access_token", "fixture-unused-access", "refresh_token", "fixture-unused-refresh",
+        respond(exchange, 200, Map.of("access_token", "fixture-unused-access", "refresh_token", refreshToken,
+                "token_type", "Bearer", "expires_in", 300, "id_token", jwt.serialize()));
+    }
+
+    /** 轮换刷新令牌：旧值再次使用即拒绝，与常见身份源的重放防护一致。 */
+    private void refresh(HttpExchange exchange, Map<String, String> values) throws Exception {
+        String expectedClient = "Basic " + Base64.getEncoder().encodeToString("platform:fixture-secret".getBytes(StandardCharsets.UTF_8));
+        if (refreshMode.equals("outage")) { respond(exchange, 503, Map.of("error", "temporarily_unavailable")); return; }
+        if (refreshMode.equals("revoked") || !refreshToken.equals(values.get("refresh_token"))
+                || !expectedClient.equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+            respond(exchange, 400, Map.of("error", "invalid_grant")); return;
+        }
+        refreshToken = "fixture-refresh-" + ++refreshes;
+        Instant now = Instant.now();
+        var claims = new JWTClaimsSet.Builder().issuer(issuer()).subject(refreshMode.equals("subject") ? "someone-else" : subject).audience("platform")
+                .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(lifetimeSeconds))).claim("tenant", tenant).claim("roles", roles);
+        if (sessionId != null) claims.claim("sid", sessionId);
+        SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(), claims.build());
+        jwt.sign(new RSASSASigner(refreshMode.equals("signature") ? wrongKey : key));
+        respond(exchange, 200, Map.of("access_token", "fixture-unused-access", "refresh_token", refreshToken,
                 "token_type", "Bearer", "expires_in", 300, "id_token", jwt.serialize()));
     }
 

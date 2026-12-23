@@ -125,6 +125,11 @@ public class ApprovalNotificationService {
         pending(application, actor, Kind.TASK_PENDING, task -> targetTaskId.equals(task.taskId()));
     }
 
+    /** 改派提醒新的责任人；原责任人可能已经离岗，不再向其发送待办。 */
+    public void reassigned(Application application, String actor, String taskId) {
+        pending(application, actor, Kind.TASK_TRANSFERRED, task -> taskId.equals(task.taskId()));
+    }
+
     /** 减签通知保留原任务入口，不复制原因、名单或表单，也不授予新的读取权限。 */
     public void countersignRemoved(Application application, String actor, String targetUser, String targetTaskId, String nodeName,
                                   List<TaskAudiencePort.Audience> previous) {
@@ -201,30 +206,24 @@ public class ApprovalNotificationService {
         return true;
     }
 
-    /** 申请人手动催办当前活跃待办及有效代理，不在消息中复制未脱敏正文。 */
-    public int urged(Application application, String actor, UUID urgeId, Instant urgedAt) {
-        var active = proxies.capture(application, audience.pending(application.tenantId(), application.id()));
-        if (active.isEmpty()) {
-            throw new io.agentflow.common.DomainException(io.agentflow.common.ErrorCode.DOMAIN_RULE_VIOLATION,
-                    "No active approval task is available to urge");
-        }
-        var notifiedNative = new java.util.HashSet<String>();
-        notifiedNative.add(actor);
-        int sent = 0;
-        for (var task : active) {
-            String eventKey = "application-urge:" + urgeId + ":" + task.taskId();
+    /** 催办提醒当时实际处理人和有效代理，返回收到提醒的人数；申请人自己不重复收到。 */
+    public int urged(Application application, String actor, String comment, Instant occurredAt) {
+        var reminded = new java.util.HashSet<String>();
+        String content = comment == null || comment.isBlank() ? "申请人提醒您尽快处理这项审批。" : "申请人留言：" + comment.strip();
+        var current = proxies.capture(application, audience.pending(application.tenantId(), application.id()));
+        for (var task : current) {
+            String eventKey = "task-urged:" + task.taskId() + ":" + occurredAt.toEpochMilli();
             for (String recipient : task.recipients()) {
-                if (actor.equals(recipient)) continue;
+                // 同一人同时承担多个节点时只提醒一次。
+                if (recipient.equals(actor) || !reminded.add(recipient)) continue;
                 UUID id = UUID.nameUUIDFromBytes((application.tenantId() + ":" + eventKey + ":" + recipient).getBytes(StandardCharsets.UTF_8));
                 inbox.append(eventKey, new InboxMessage(id, application.tenantId(), recipient, application.id(), application.title(),
-                        application.businessNo(), Kind.TASK_URGED, actor, task.taskId(), task.nodeName(),
-                        application.roundNo(), urgedAt, null, "申请人发起催办提醒，请尽快处理当前待办。"));
-                notifiedNative.add(recipient);
-                sent++;
+                        application.businessNo(), Kind.TASK_URGED, actor, task.taskId(), task.nodeName(), application.roundNo(), occurredAt, null, content));
             }
         }
-        sent += proxies.urged(application, urgeId, active, notifiedNative, urgedAt);
-        return sent;
+        var excluded = new java.util.HashSet<>(reminded);
+        excluded.add(actor);
+        return reminded.size() + proxies.urged(application, current, excluded, occurredAt);
     }
 
     /** 升级对象只收到协调提醒；不新增任务参与、抄送或表单授权事实。 */

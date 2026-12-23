@@ -25,6 +25,7 @@ export interface DesignerNode {
   recipientRule?: string
   approvalMode?: string
   approvalPercentage?: string
+  rejectionPolicy?: string
   timerDelaySeconds?: string
   eventContractKey?: string
   eventContractVersion?: string
@@ -48,7 +49,7 @@ export function loadDesignerNodes(nodes: GraphNode[]): DesignerNode[] {
     const y = Number.isFinite(rawY) && rawY >= 0 ? rawY : DEFAULT_NODE_Y
     return { id: node.id, name: node.name, type: node.type, x, y, assigneeRule: node.properties.assigneeRule ?? '', recipientRule: node.properties.recipientRule ?? '',
       deadline: readDesignerDeadline(node.properties),
-      approvalMode: node.properties.approvalMode ?? 'SINGLE', approvalPercentage: node.properties.approvalPercentage,
+      approvalMode: node.properties.approvalMode ?? 'SINGLE', approvalPercentage: node.properties.approvalPercentage, rejectionPolicy: node.properties.rejectionPolicy,
       timerDelaySeconds: node.properties.timerDelaySeconds,
       eventContractKey: node.properties.eventContractKey, eventContractVersion: node.properties.eventContractVersion,
       serviceTask: readServiceTaskBinding(node.properties),
@@ -89,6 +90,8 @@ export function serializeDesignerNodes(nodes: DesignerNode[]): GraphNode[] {
       }
       if (node.approvalPercentage !== undefined) properties.approvalPercentage = node.approvalPercentage
       else delete properties.approvalPercentage
+      if (node.rejectionPolicy !== undefined) properties.rejectionPolicy = node.rejectionPolicy
+      else delete properties.rejectionPolicy
     }
     for (const axis of ['x', 'y'] as const) {
       if (!node.loadedPosition || node[axis] !== node.loadedPosition[axis]) properties[axis] = String(node[axis])

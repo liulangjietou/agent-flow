@@ -135,12 +135,20 @@ public class TimerWaitService {
         return true;
     }
 
-    /** 推进事务回滚后另起事务，将仍属于同轮的原等待标记失败；不丢弃等待或自动跳过。 */
+    /**
+     * 推进事务回滚后另起事务处理原等待。锁等待超时、死锁和连接中断等瞬时故障保留原任务，由后续扫描自动重试；
+     * 次数用尽或业务规则失败才标记失败，等待管理员处理，不丢弃等待或自动跳过。
+     */
     @Transactional
     public void failed(String jobId, RuntimeException failure) {
         var binding = lock(jobs.createTimerJobQuery().jobId(jobId).singleResult());
         var job = jobs.createTimerJobQuery().jobId(jobId).singleResult();
         if (binding == null || job == null || binding.suspended()) return;
+        // 剩余次数沿用引擎任务的持久字段，重启或切换实例后不会重新计数。
+        if (TransientFailures.matches(failure) && job.getRetries() > 1) {
+            jobs.setTimerJobRetries(jobId, job.getRetries() - 1);
+            return;
+        }
         String code = failureCode(failure);
         var executable = jobs.moveTimerToExecutableJob(jobId);
         // 只存业务错误码，不将异常中的表单、账号或外部响应复制到引擎和查询接口。

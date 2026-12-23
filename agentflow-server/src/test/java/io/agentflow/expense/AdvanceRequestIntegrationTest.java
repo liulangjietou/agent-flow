@@ -95,6 +95,7 @@ class AdvanceRequestIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired OrganizationService organization;
     @Autowired DefinitionApplicationService definitions;
+    @Autowired org.springframework.context.ApplicationContext context;
     @Autowired ApplicationRepository applications;
     @Autowired AdvanceRequestRepository advances;
     @Autowired EmployeeAdvanceRepository paidAdvances;
@@ -535,7 +536,8 @@ class AdvanceRequestIntegrationTest {
             assertThat(check(checked).result().code()).isEqualTo("INVALID_RESPONSE");
             var view = ok(read(path(id) + "/prechecks/" + checked, "alice"), 200);
             assertThat(view.path("usable").asBoolean()).isFalse(); assertThat(view.has("preview")).isFalse();
-            assertThat(view.toString()).doesNotContain("private-invalid-account", "9876");
+            // 随机编号可能恰好含有相同数字，先去掉再核对账号尾号。
+            assertThat(view.toString().replaceAll("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "")).doesNotContain("private-invalid-account", "9876");
         }
         var forged = json.read(json.write(content("100")), new com.fasterxml.jackson.core.type.TypeReference<java.util.HashMap<String, Object>>() { });
         forged.put("accountReference", "client-account");
@@ -651,6 +653,8 @@ class AdvanceRequestIntegrationTest {
                 null, null, null, null, null, null, true, access), new FormSchema.Field("amount", "借款本币额", FormSchema.FieldType.NUMBER, true, null, null, null, null, null),
                 new FormSchema.Field("currency", "本位币", FormSchema.FieldType.TEXT, true, null, null, null, null, null)));
         var draft = definitions.create("demo", "plan-test-" + UUID.randomUUID(), "借款申请合成流程", graph, schema, null);
+        // 无人工路径的流程已不能发布，只能由历史版本触发提交侧的保护。
+        if (noHuman) return io.agentflow.support.LegacyDefinitions.publish(context, draft);
         return definitions.publish(admin, draft.id(), draft.revision(), "借款申请验收");
     }
     private String normal(String operation, JsonNode request) {

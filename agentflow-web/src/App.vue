@@ -24,6 +24,10 @@ import type { ExpenseDetail as ExpenseDetailData } from './expenses'
 import TaskDeadlineStatus from './components/TaskDeadlineStatus.vue'
 import PendingTaskQueue from './components/PendingTaskQueue.vue'
 import { isTaskNotification } from './notificationInbox'
+import type { TaskRoutingCommand } from './taskRouting'
+import { hasEditableFields, type TaskFieldsInput } from './taskFields'
+import TaskFields from './components/TaskFields.vue'
+import FieldChanges from './components/FieldChanges.vue'
 import { taskActionLabels } from './taskActions'
 import { commentDrafts, type CommentDraft, type ApplicationComment } from './applicationComments'
 import RequestRecovery from './components/RequestRecovery.vue'
@@ -95,6 +99,7 @@ const PortableTemplate = defineAsyncComponent(() => import('./components/Portabl
 const SystemChecks = defineAsyncComponent(() => import('./components/SystemChecks.vue'))
 const FirstWorkflow = defineAsyncComponent(() => import('./components/FirstWorkflow.vue'))
 const OrganizationDirectory = defineAsyncComponent(() => import('./components/OrganizationDirectory.vue'))
+const MyApprovalProxies = defineAsyncComponent(() => import('./components/MyApprovalProxies.vue'))
 const ApprovalProxyManager = defineAsyncComponent(() => import('./components/ApprovalProxyManager.vue'))
 const BusinessCalendars = defineAsyncComponent(() => import('./components/BusinessCalendars.vue'))
 const ApprovalOperations = defineAsyncComponent(() => import('./components/ApprovalOperations.vue'))
@@ -115,6 +120,7 @@ const DefinitionExpenseSelfApproval = defineAsyncComponent(() => import('./compo
 const DefinitionExpenseDuplicateApproval = defineAsyncComponent(() => import('./components/DefinitionExpenseDuplicateApproval.vue'))
 const DefinitionExpenseSplitRisk = defineAsyncComponent(() => import('./components/DefinitionExpenseSplitRisk.vue'))
 const DefinitionPublication = defineAsyncComponent(() => import('./components/DefinitionPublication.vue'))
+const DefinitionStartScope = defineAsyncComponent(() => import('./components/DefinitionStartScope.vue'))
 const DefinitionAvailability = defineAsyncComponent(() => import('./components/DefinitionAvailability.vue'))
 const PublicationDialog = defineAsyncComponent(() => import('./components/PublicationDialog.vue'))
 const QuickDesigner = defineAsyncComponent(() => import('./components/QuickDesigner.vue'))
@@ -122,6 +128,7 @@ const ConditionEditor = defineAsyncComponent(() => import('./components/Conditio
 const DefinitionRiskPolicy = defineAsyncComponent(() => import('./components/DefinitionRiskPolicy.vue'))
 const EnterpriseLogoutDialog = defineAsyncComponent(() => import('./components/EnterpriseLogoutDialog.vue'))
 import { cloneSchema, defaultFormSchema, validatePayload, type FieldErrors, type FormSchema } from './formSchema'
+import { createSessionKeeper } from './sessionRefresh'
 import { api, bindAuthenticationActor, writeRequests, type AuthOptions, type Actor, type ApiError, type Application, type Definition, type Graph, type GraphEdge, type Task, type TaskActionInput, type TemplateCopyInput, type SimulationResult, type ComparisonChange, type InboxMessage, type FinancialNotificationTarget, type VoucherNotificationTarget, type BudgetNotificationTarget, type ReversalNotificationTarget, type DisbursementReturnNotificationTarget, type RepaymentReviewNotificationTarget, type ExpensePartialAdjustmentNotificationTarget, type ExpenseAdjustmentNotificationTarget, type SupplierPayableNotificationTarget, type BudgetAdjustmentNotificationTarget, type RepaymentNotificationTarget, type ExpenseReturnNotificationTarget, type SupplierReturnNotificationTarget, type SupplierAdjustmentNotificationTarget, type SupplierSettlementNotificationTarget, type ExpenseSettlementNotificationTarget, type ReversalCheckNotificationTarget } from './api'
 import type { PendingWrite } from './pendingWrites.js'
 import { rememberDraftRun, type DraftAssistReceipt } from './draftAssist'
@@ -210,6 +217,9 @@ let taskDetailRequest: AbortController | null = null
 const activeTask = ref<Task | null>(null)
 const activeApplication = ref<Application | null>(null)
 const expenseTaskBusy = ref(false)
+/** 本节点填写的内容尚未保存时不能办理，避免按旧内容作出决定。 */
+const taskFieldsDirty = ref(false), taskFieldErrors = ref<FieldErrors>({})
+watch(() => [actorScope.value, activeTask.value?.taskId, activeTask.value?.version], () => { taskFieldErrors.value = {} }, { flush: 'sync' })
 const taskActionsPanel = ref<InstanceType<typeof TaskActions> | null>(null)
 watch(() => [actorScope.value, activeTask.value?.taskId, activeApplication.value?.id, activeApplication.value?.version], () => { expenseTaskBusy.value = false }, { flush: 'sync' })
 /** 只接收当前申请版本的费用操作状态，旧任务的取消或卸载不能解除新任务的锁。 */
@@ -705,6 +715,39 @@ async function performMembershipChange(input: CountersignInput, view: Countersig
   // 详情读取遵守已有 busy 保护，必须等写入阶段结束，旧表单已在成功时清除。
   if (changed && scope === actorScope.value) await selectTask(task)
 }
+/** 保存后任务仍由本人办理，重新读取详情以显示计算结果和新版本。 */
+async function performFieldFilling(input: TaskFieldsInput) {
+  const task = activeTask.value, scope = actorScope.value
+  if (!task || busy.value || writesBlocked.value || expenseTaskBusy.value || task.version !== input.expectedVersion) return
+  busy.value = true; taskFieldErrors.value = {}
+  let saved = false
+  try {
+    await api.fillTaskFields(task.taskId, input)
+    if (scope !== actorScope.value) return
+    saved = true
+    clearTaskSelection()
+    await refreshWorkspace()
+    notice.value = '填写内容已保存，请继续办理当前任务。'
+  } catch (cause) {
+    if (scope === actorScope.value) { taskFieldErrors.value = (cause as ApiError).details?.fieldErrors ?? {}; notice.value = errorMessage(cause) }
+  } finally { busy.value = false }
+  if (saved && scope === actorScope.value) await selectTask(task)
+}
+/** 办理后本人不再持有该任务，回到待办列表。 */
+async function performRouting(command: TaskRoutingCommand) {
+  const task = activeTask.value, scope = actorScope.value
+  if (!task || busy.value || writesBlocked.value || expenseTaskBusy.value || task.version !== command.input.expectedVersion) return
+  busy.value = true
+  try {
+    if (command.kind === 'return') await api.returnTaskToNode(task.taskId, command.input)
+    else await api.appendApprover(task.taskId, command.input)
+    if (scope !== actorScope.value) return
+    clearTaskSelection()
+    await refreshWorkspace()
+    notice.value = command.kind === 'return' ? `已退回到“${command.label}”，该节点及其后的节点需要重新办理。` : `你的同意已记录，等待 ${command.label} 继续审批。`
+  } catch (cause) { if (scope === actorScope.value) notice.value = errorMessage(cause) }
+  finally { busy.value = false }
+}
 /** 标记已读只更新消息；结果不确定时由原请求恢复入口处理。 */
 async function readNotification(message: InboxMessage) {
   if (busy.value || writesBlocked.value) return
@@ -1040,12 +1083,13 @@ function patchQuickNode(id: string, patch: Partial<GraphNode>) {
   }
 }
 /** 方式与比例作为一次编辑，切换方式不会遗留上一种策略的比例。 */
-function patchApprovalPolicy(id: string, mode: string, percentage: string | undefined) {
+function patchApprovalPolicy(id: string, mode: string, percentage: string | undefined, rejection: string | undefined) {
   if (editorLocked.value || !canManageDefinitions.value) return
   const node = nodes.value.find(node => node.id === id)
   if (node?.type !== 'USER_TASK') return
   node.approvalMode = mode
   node.approvalPercentage = percentage
+  node.rejectionPolicy = rejection
 }
 /** 两种设计视图共用原属性快照，明确清除规则时不影响其他节点配置。 */
 function patchResponsibilities(id: string, value: ApprovalResponsibilities) {
@@ -1644,6 +1688,13 @@ function enterpriseLogin() {
   if (authOptions.value?.mode === 'OIDC' && !busy.value) window.location.assign(authOptions.value.loginUrl!)
 }
 function authenticationRequired() { if (loggedIn.value) sessionExpired.value = true }
+/** 部署启用续期时在到期前延长登录；角色变化后更新入口，不影响正在填写的内容。 */
+const sessionKeeper = createSessionKeeper({
+  refresh: api.refreshSession,
+  accept: session => { if (actor.value && JSON.stringify(actor.value.roles) !== JSON.stringify(session.actor.roles)) actor.value = { ...actor.value, roles: session.actor.roles } }
+})
+watch(() => loggedIn.value && !sessionExpired.value && authOptions.value?.mode === 'OIDC' && !!authOptions.value.sessionRefreshUrl,
+  active => { if (active) sessionKeeper.start(); else sessionKeeper.stop() })
 function reopenEnterpriseLogin() {
   if (authOptions.value?.mode === 'OIDC') window.open(authOptions.value.loginUrl!, '_blank', 'noopener,noreferrer')
 }
@@ -1686,7 +1737,7 @@ onMounted(async () => {
   await loadAuthentication()
 })
 onBeforeUnmount(() => { clearValidation(true); taskCountRequest?.abort(); unreadCountRequest?.abort(); taskDetailRequest?.abort(); viewActive = false; autosave.dispose(); cancelCanvasInteraction(); confirmation.dispose() })
-onUnmounted(() => { workspaceEvents.disconnect(); unsubscribeEvents(); restoredDefinition.clear(); applicationSelection.clear(); unsubscribeWrites(); window.removeEventListener('beforeunload', warnBeforeUnload); window.removeEventListener('agentflow:authentication-required', authenticationRequired); document.removeEventListener('visibilitychange', handleVisibilityChange) })
+onUnmounted(() => { sessionKeeper.stop(); workspaceEvents.disconnect(); unsubscribeEvents(); restoredDefinition.clear(); applicationSelection.clear(); unsubscribeWrites(); window.removeEventListener('beforeunload', warnBeforeUnload); window.removeEventListener('agentflow:authentication-required', authenticationRequired); document.removeEventListener('visibilitychange', handleVisibilityChange) })
 </script>
 
 <template>
@@ -1717,10 +1768,10 @@ onUnmounted(() => { workspaceEvents.disconnect(); unsubscribeEvents(); restoredD
               <div v-if="taskQueueView === 'board'" class="board-return"><button type="button" class="quiet" @click="taskQueuePanel?.focusTask(activeTask?.taskId)">↑ 返回待办看板</button></div>
               <div v-if="activeTask" class="detail-body">
                 <div class="detail-top"><div><span class="status-chip">● {{ activeApplication ? statusLabel(activeApplication.status) : '待处理' }}</span><h3>{{ activeApplication?.title ?? activeTask.taskName }}</h3><p>{{ activeApplication?.businessNo ?? activeTask.taskName }} · 任务创建于 {{ dateLabel(activeTask.createdAt) }}</p></div></div>
-                <WorkspaceTabs :id-base="`task-${activeTask.taskId}`" label="待办详情" variant="task" :disabled="expenseTaskBusy" :model-value="taskTab" :tabs="[{ key: 'detail', label: '申请详情' }, { key: 'compare', label: '内容对比' }, { key: 'timeline', label: '时间线' }, { key: 'audit', label: '审计记录' }, { key: 'comments', label: '协作评论' }, { key: 'assist', label: 'Agent 摘要' }]" @update:model-value="taskTab = $event as typeof taskTab">
+                <WorkspaceTabs :id-base="`task-${activeTask.taskId}`" label="待办详情" variant="task" :disabled="expenseTaskBusy || taskFieldsDirty" :model-value="taskTab" :tabs="[{ key: 'detail', label: '申请详情' }, { key: 'compare', label: '内容对比' }, { key: 'timeline', label: '时间线' }, { key: 'audit', label: '审计记录' }, { key: 'comments', label: '协作评论' }, { key: 'assist', label: 'Agent 摘要' }]" @update:model-value="taskTab = $event as typeof taskTab">
                 <div v-if="taskTab === 'detail'" class="detail-content">
                   <p v-if="detailError" class="inline-error">{{ detailError }}</p>
-                  <template v-else-if="activeApplication"><div class="facts"><div><small>申请人</small><strong>{{ activeApplication.createdBy }}</strong></div><div><small>流程版本</small><strong>{{ activeApplication.processKey }} / v{{ activeApplication.definitionVersion }}</strong></div><div><small>当前任务</small><strong>{{ activeTask.taskName }}</strong></div><div><small>审批轮次</small><strong>第 {{ activeApplication.roundNo }} 轮</strong></div></div><ExpenseDetail v-if="activeApplication.businessReference?.type === 'EXPENSE'" :key="actorScope + ':' + activeTask.taskId + ':' + activeApplication.id + ':' + activeApplication.version" @task-activity="expenseTaskActivity" @return-missing="prepareExpenseReturn" :report-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :task-id="activeTask.taskId" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></ExpenseDetail><ExpensePlanDetail v-else-if="activeApplication.businessReference?.type === 'EXPENSE_PLAN'" :plan-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></ExpensePlanDetail><AdvanceRequestDetail v-else-if="activeApplication.businessReference?.type === 'ADVANCE_REQUEST'" :request-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></AdvanceRequestDetail><ProcurementPaymentDetail v-else-if="activeApplication.businessReference?.type === 'PROCUREMENT_PAYMENT'" :request-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></ProcurementPaymentDetail><BudgetAdjustmentDetail v-else-if="activeApplication.businessReference?.type === 'BUDGET_ADJUSTMENT'" :request-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></BudgetAdjustmentDetail><FormFields v-else :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template>
+                  <template v-else-if="activeApplication"><div class="facts"><div><small>申请人</small><strong>{{ activeApplication.createdBy }}</strong></div><div><small>流程版本</small><strong>{{ activeApplication.processKey }} / v{{ activeApplication.definitionVersion }}</strong></div><div><small>当前任务</small><strong>{{ activeTask.taskName }}</strong></div><div><small>审批轮次</small><strong>第 {{ activeApplication.roundNo }} 轮</strong></div></div><ExpenseDetail v-if="activeApplication.businessReference?.type === 'EXPENSE'" :key="actorScope + ':' + activeTask.taskId + ':' + activeApplication.id + ':' + activeApplication.version" @task-activity="expenseTaskActivity" @return-missing="prepareExpenseReturn" :report-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :task-id="activeTask.taskId" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></ExpenseDetail><ExpensePlanDetail v-else-if="activeApplication.businessReference?.type === 'EXPENSE_PLAN'" :plan-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></ExpensePlanDetail><AdvanceRequestDetail v-else-if="activeApplication.businessReference?.type === 'ADVANCE_REQUEST'" :request-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></AdvanceRequestDetail><ProcurementPaymentDetail v-else-if="activeApplication.businessReference?.type === 'PROCUREMENT_PAYMENT'" :request-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></ProcurementPaymentDetail><BudgetAdjustmentDetail v-else-if="activeApplication.businessReference?.type === 'BUDGET_ADJUSTMENT'" :request-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></BudgetAdjustmentDetail><FormFields v-else :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /><template v-if="!activeApplication.businessReference && activeApplication.formSchema"><TaskFields v-if="hasEditableFields(activeApplication.formSchema) && activeTask.canActDirectly !== false" :key="actorScope + activeTask.taskId" :task="activeTask" :scope-key="actorScope" :locked="busy || writesBlocked" :server-errors="taskFieldErrors" @save="performFieldFilling" @dirty="taskFieldsDirty = $event" @refresh="expenseTaskChanged" /><FieldChanges :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" /></template></template>
                   <p v-else class="unavailable">正在加载申请详情…</p>
                   <div class="agent-note"><span>✦</span><div><strong>Agent 摘要</strong><p>在「Agent 摘要」中选择本轮可读字段，生成后核对来源并保存人工修订。审批以申请内容及核实结果为依据。</p></div></div>
                 </div>
@@ -1732,7 +1783,8 @@ onUnmounted(() => { workspaceEvents.disconnect(); unsubscribeEvents(); restoredD
                 </WorkspaceTabs>
                 <TaskDeadlineStatus :due-at="activeTask.dueAt" />
                 <p v-if="expenseTaskBusy" class="inline-error" role="status">费用操作尚未结束。请先保存或取消当前表单；结果待核对时请刷新费用状态。</p>
-                <TaskActions ref="taskActionsPanel" :key="actorScope + ':' + activeTask.taskId" :task="activeTask" :scope-key="actorScope" :locked="busy || writesBlocked || expenseTaskBusy || !activeApplication || !!detailError" @execute="performAction" @membership="performMembershipChange" @refresh="expenseTaskChanged" />
+                <p v-if="taskFieldsDirty" class="inline-error" role="status">本节点填写的内容尚未保存，请先保存或放弃修改，再办理任务。</p>
+                <TaskActions ref="taskActionsPanel" :key="actorScope + ':' + activeTask.taskId" :task="activeTask" :scope-key="actorScope" :locked="busy || writesBlocked || expenseTaskBusy || taskFieldsDirty || !activeApplication || !!detailError" @execute="performAction" @membership="performMembershipChange" @routing="performRouting" @refresh="expenseTaskChanged" />
               </div>
               <div v-else class="empty-detail"><div class="empty-icon"><WorkspaceIcon name="inbox" /></div><h3>{{ detailLoading ? '正在读取待办…' : '选择一项待办' }}</h3><p>{{ detailLoading ? '正在核对当前处理权限与申请版本。' : '查看真实申请内容，完成批准、退回或转交。' }}</p></div>
             </div>
@@ -1753,6 +1805,7 @@ onUnmounted(() => { workspaceEvents.disconnect(); unsubscribeEvents(); restoredD
         <AccountMappingManager v-else-if="page === 'account-mappings' && canConfigureFinance" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />
         <ExpenseConfigurationManager v-else-if="page === 'expense-configuration' && canConfigureFinance" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />
         <OrganizationDirectory v-else-if="page === 'organization' && canInspectSystem" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />
+        <MyApprovalProxies v-else-if="page === 'my-proxies'" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />
         <ApprovalProxyManager v-else-if="page === 'proxies' && canInspectSystem" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />
         <BusinessCalendars v-else-if="page === 'calendars' && canInspectSystem" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />
         <SystemChecks v-else-if="page === 'system' && canInspectSystem" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" @templates="page = 'templates'" @import="page = 'transfer'" @designer="page = 'designer'" />
@@ -1805,7 +1858,7 @@ onUnmounted(() => { workspaceEvents.disconnect(); unsubscribeEvents(); restoredD
               <p class="canvas-hint" role="status">{{ routedEdges.some(route => route.obstructed) ? '部分节点或连线重叠，可手动调整节点或使用自动布局。' : canvasMessage }}</p>
             </div>
             <aside class="inspector"><fieldset :disabled="editorLocked || !canManageDefinitions">
-              <template v-if="selectedNode"><div class="inspector-head"><div><p class="eyebrow">NODE PROPERTY</p><h3>{{ selectedNode.name }}</h3></div></div><label>节点名称<input v-model="selectedNode.name" @focus="remember" /></label><label>节点类型<input :value="selectedNode.type" disabled /></label><DefinitionAssignee v-if="selectedNode.type === 'USER_TASK'" :key="selectedNode.id" v-model="selectedNode.assigneeRule" :form-schema="definitionFormSchema" :approval-mode="selectedNode.approvalMode" :approval-percentage="selectedNode.approvalPercentage" @policy="(mode, percentage) => patchApprovalPolicy(selectedNode!.id, mode, percentage)" :scope-key="canManageDefinitions ? draftScope : ''" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" />
+              <template v-if="selectedNode"><div class="inspector-head"><div><p class="eyebrow">NODE PROPERTY</p><h3>{{ selectedNode.name }}</h3></div></div><label>节点名称<input v-model="selectedNode.name" @focus="remember" /></label><label>节点类型<input :value="selectedNode.type" disabled /></label><DefinitionAssignee v-if="selectedNode.type === 'USER_TASK'" :key="selectedNode.id" v-model="selectedNode.assigneeRule" :form-schema="definitionFormSchema" :approval-mode="selectedNode.approvalMode" :approval-percentage="selectedNode.approvalPercentage" :rejection-policy="selectedNode.rejectionPolicy" @policy="(mode, percentage, rejection) => patchApprovalPolicy(selectedNode!.id, mode, percentage, rejection)" :scope-key="canManageDefinitions ? draftScope : ''" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" />
                 <DefinitionSubprocess v-if="selectedNode.type === 'SUB_PROCESS'" :key="selectedNode.id" :node-id="selectedNode.id" :form-schema="definitionFormSchema" :model-value="selectedNode.subprocess ?? { inputs: {} }" :scope-key="canManageDefinitions ? draftScope : ''" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" @update:model-value="patchSubprocess(selectedNode.id, $event)" />
                 <DefinitionServiceTask v-if="selectedNode.type === 'SERVICE_TASK'" :key="selectedNode.id" :node-id="selectedNode.id" :form-schema="definitionFormSchema" :model-value="selectedNode.serviceTask ?? { inputs: {} }" :scope-key="canManageDefinitions ? draftScope : ''" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" @update:model-value="patchServiceTask(selectedNode.id, $event)" />
                 <DefinitionEventWait v-if="selectedNode.type === 'EVENT_WAIT'" :key="selectedNode.id" :model-value="{ key: selectedNode.eventContractKey, version: selectedNode.eventContractVersion }" :scope-key="actorScope" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" @update:model-value="patchEventContract(selectedNode.id, $event)" />
@@ -1829,6 +1882,7 @@ onUnmounted(() => { workspaceEvents.disconnect(); unsubscribeEvents(); restoredD
           <DefinitionPublication v-if="readonlyDefinition && definitionId && canManageDefinitions" :definition-id="definitionId" :scope-key="actorScope" />
           <DefinitionNotificationTexts v-model="definitionNotificationTexts" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" />
           <DefinitionAvailability v-if="definitionStatus === 'PUBLISHED' && definitionId && canManageDefinitions" :definition-id="definitionId" :revision="definitionRevision" :start-enabled="definitionStartEnabled" :scope-key="actorScope" :locked="busy || writesBlocked || confirmationOpen" :error="availabilityError" :refresh-version="templateRefresh" @change="changeDefinitionAvailability" @refresh="refreshDefinitionAvailability" />
+          <DefinitionStartScope v-if="definitionStatus === 'PUBLISHED' && definitionId && canManageDefinitions" :definition-id="definitionId" :scope-key="actorScope" :locked="busy || writesBlocked || confirmationOpen" />
           <FormSchemaEditor v-model="definitionFormSchema" :scope-key="canManageDefinitions ? actorScope + ':' + definitionId + ':' + definitionKey : ''" :approval-nodes="nodes.filter(node => ['USER_TASK', 'COPY', 'SUB_PROCESS', 'SERVICE_TASK'].includes(node.type))" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" />
           <section class="designer-validation" aria-label="流程校验" :aria-busy="validation.loading">
             <div class="validation-strip" :class="{ invalid: validationErrors.length || validation.error }"><span>●</span><span role="status">{{ validationMessage }}</span><button v-if="validationOpened" type="button" class="secondary" @click="clearValidation(true)">收起校验</button></div>
@@ -1846,7 +1900,7 @@ onUnmounted(() => { workspaceEvents.disconnect(); unsubscribeEvents(); restoredD
         <section ref="applicationDialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="application-form-title" tabindex="-1" @keydown="handleApplicationKeydown">
           <div class="modal-heading"><div><p class="eyebrow">NEW APPLICATION</p><h2 id="application-form-title">发起表单审批</h2></div><button aria-label="关闭申请表单" :disabled="busy || writesBlocked" @click="closeApplicationForm">×</button></div>
           <div v-if="sessionExpired" class="session-notice application-session-notice" role="alert"><div><strong>需要恢复企业会话</strong><p>请在新窗口登录原账号，再恢复当前会话；已填写内容和未确认操作会保留。</p><p v-if="notice">{{ notice }}</p></div><button type="button" class="secondary" :disabled="busy || pendingWrites.some(operation => operation.sending)" @click="reopenEnterpriseLogin">重新登录</button><button type="button" class="secondary" :disabled="busy || pendingWrites.some(operation => operation.sending)" @click="restoreEnterpriseSession">恢复当前会话</button></div>
-          <DefinitionPicker v-if="!createdApplication" :scope-key="actorScope" label="申请流程" published-only start-enabled-only :selected-id="applicationDefinitionId" :selected-label="applicationSelection.definition ? applicationSelection.definition.name + ' · v' + applicationSelection.definition.version : ''" :locked="busy || writesBlocked" @select="selectApplicationDefinition($event.id)" />
+          <DefinitionPicker v-if="!createdApplication" :scope-key="actorScope" label="申请流程" published-only start-enabled-only startable :selected-id="applicationDefinitionId" :selected-label="applicationSelection.definition ? applicationSelection.definition.name + ' · v' + applicationSelection.definition.version : ''" :locked="busy || writesBlocked" @select="selectApplicationDefinition($event.id)" />
           <p v-if="applicationSelection.loading" role="status" class="unavailable">正在读取所选流程的表单配置…</p>
           <p v-else-if="applicationSelection.error" role="alert" class="inline-error">{{ applicationSelection.error }}<button type="button" class="quiet" @click="selectApplicationDefinition(requestedApplicationDefinition)">重试读取表单</button></p>
           <p v-else-if="!applicationSelection.definition && !createdApplication" class="unavailable">尚未取得可发起的发布版本，请选择流程；没有已发布流程时需先由流程管理员发布。</p>
@@ -1856,7 +1910,7 @@ onUnmounted(() => { workspaceEvents.disconnect(); unsubscribeEvents(); restoredD
           <form v-if="applicationSelection.definition || createdApplication" novalidate @submit.prevent="createAndSubmitApplication(true)">
             <fieldset :disabled="busy || writesBlocked || !!createdApplication">
 
-              <label>申请标题<input v-model="applicationTitle" maxlength="200" /></label><label>业务单号<input v-model="applicationBusinessNo" /></label>
+              <label>申请标题<input v-model="applicationTitle" maxlength="256" /></label><label>业务单号<input v-model="applicationBusinessNo" maxlength="128" /></label>
               <FormFields v-if="applicationFormSchema" v-model="applicationPayload" :schema="applicationFormSchema" :disabled="busy || writesBlocked || !!createdApplication" :errors="applicationFieldErrors" @update:model-value="applicationFieldErrors = {}" />
               <template v-else><label>申请金额<input v-model="applicationAmount" type="number" min="0" step="0.01" /></label><label>申请说明<textarea v-model="applicationDescription" rows="3" /></label></template>
             </fieldset>

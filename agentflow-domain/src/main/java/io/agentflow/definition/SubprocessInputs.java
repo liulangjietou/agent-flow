@@ -33,7 +33,7 @@ public final class SubprocessInputs {
             if (from == null || to == null) throw invalid("SUBPROCESS_INPUT_FIELD_UNKNOWN", "Subprocess mapping must use declared fields");
             bindings.add(binding(from, to, nodeId));
         });
-        if (targetFields.values().stream().anyMatch(field -> field.required() && !policy.inputs().containsKey(field.key()))) {
+        if (targetFields.values().stream().anyMatch(field -> field.required() && !field.hasRules() && !policy.inputs().containsKey(field.key()))) {
             throw invalid("SUBPROCESS_REQUIRED_INPUT_MISSING", "Every required subprocess field needs an explicit input mapping");
         }
         return new SubprocessInputs(target, bindings);
@@ -48,17 +48,20 @@ public final class SubprocessInputs {
                         binding.source().key(), binding.target().key(), attachments));
             }
         }
-        if (targetSchema != null) targetSchema.validateSubmission(values);
-        return new Projection(Collections.unmodifiableMap(values), List.copyOf(attachments));
+        if (targetSchema == null) return new Projection(Collections.unmodifiableMap(values), List.copyOf(attachments));
+        var accepted = targetSchema.validateSubmission(values);
+        // 子表单中不适用的附件字段已被清除，不再为它复制原附件。
+        var retained = attachments.stream().filter(input -> accepted.containsKey(input.targetFieldPath().split("\\.", 2)[0])).toList();
+        return new Projection(Collections.unmodifiableMap(accepted), retained);
     }
 
     private static Binding binding(FormSchema.Field source, FormSchema.Field target, String nodeId) {
         if (source.type() != target.type()) throw invalid("SUBPROCESS_INPUT_TYPE_MISMATCH", "Mapped field types must match");
-        if (!source.visibility(Set.of(nodeId)).readable()) {
+        if (source.visibility(Set.of(nodeId)) != FieldVisibility.READ_ONLY) {
             throw invalid("SUBPROCESS_INPUT_NOT_READABLE", "Hidden or masked input cannot be passed to a subprocess");
         }
         boolean restricted = Boolean.TRUE.equals(source.sensitive()) || source.nodeAccess() != null
-                && source.nodeAccess().values().stream().anyMatch(value -> !value.readable());
+                && source.nodeAccess().values().stream().anyMatch(FieldVisibility::restrictsReading);
         if (restricted && !Boolean.TRUE.equals(target.sensitive())) {
             throw invalid("SUBPROCESS_INPUT_SENSITIVITY_LOSS", "Subprocess fields must retain the source sensitivity");
         }
@@ -68,7 +71,7 @@ public final class SubprocessInputs {
             for (var targetColumn : target.columns()) {
                 var sourceColumn = sourceColumns.get(targetColumn.key());
                 if (sourceColumn == null) {
-                    if (targetColumn.required()) throw invalid("SUBPROCESS_REQUIRED_INPUT_MISSING", "Required subprocess table columns need a source column");
+                    if (targetColumn.required() && !targetColumn.hasRules()) throw invalid("SUBPROCESS_REQUIRED_INPUT_MISSING", "Required subprocess table columns need a source column");
                 } else columns.add(binding(sourceColumn, targetColumn, nodeId));
             }
         }

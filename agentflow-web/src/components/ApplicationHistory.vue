@@ -18,8 +18,8 @@ let requestSequence = 0
 const isAudit = computed(() => props.mode === 'audit')
 const heading = computed(() => isAudit.value ? '操作审计' : '审批轨迹')
 const actionOptions = [
-  ['CREATE', '创建草稿'], ['EXPENSE_REDUCE', '费用核减'], ['REVISE', '修改申请'], ['SUBMIT', '提交申请'], ['WITHDRAW', '撤回申请'], ['CANCEL', '作废申请'], ['REVOKE', '财务撤销已批准报销'],
-  ['CLAIM', '领取任务'], ['RELEASE', '释放任务'], ['TRANSFER', '转交任务'], ['DELEGATE', '委派任务'], ['RESOLVE', '回交任务'],
+  ['CREATE', '创建草稿'], ['URGE', '催办'], ['EXPENSE_REDUCE', '费用核减'], ['REVISE', '修改申请'], ['SUBMIT', '提交申请'], ['WITHDRAW', '撤回申请'], ['CANCEL', '作废申请'], ['REVOKE', '财务撤销已批准报销'],
+  ['CLAIM', '领取任务'], ['RELEASE', '释放任务'], ['TRANSFER', '转交任务'], ['REASSIGN', '管理员改派'], ['DELEGATE', '委派任务'], ['RESOLVE', '回交任务'],
   ['INSTANCE_PAUSE', '暂停审批'], ['INSTANCE_RESUME', '恢复审批'], ['INSTANCE_TERMINATE', '终止审批'],
   ['TIMER_ELAPSED', '定时等待已到期'], ['TIMER_FAILED', '定时推进失败'], ['TIMER_RETRY', '重试原定时等待'],
   ['EVENT_RECEIVED', '事件已推进等待'],
@@ -28,6 +28,7 @@ const actionOptions = [
   ['SERVICE_TASK_COMPLETED', '服务任务已完成'],
   ['SUBPROCESS_COMPLETED', '子审批完成并接续'],
   ['SUBPROCESS_STOPPED', '父子审批停止联动'],
+  ['RETURN_TO_NODE', '退回到指定节点'], ['FILL_FIELDS', '审批节点填写字段'], ['APPEND_APPROVER', '同意并追加审批人'], ['VOTE_REJECT', '会签反对票'],
   ['ADD_SIGNER', '增加会签人'], ['REMOVE_SIGNER', '移除会签人'],
   ['RETURN', '退回申请'], ['REJECT', '驳回申请'], ['APPROVE', '审批通过']
 ]

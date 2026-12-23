@@ -109,7 +109,7 @@ class ApprovalProxyNotificationsIntegrationTest {
         Instant starts = Instant.now().plusSeconds(60); String trace = UUID.randomUUID().toString();
         ApprovalProxy proxy;
         try (var scope = new io.agentflow.observability.DiagnosticContext(trace, admin.tenantId()).open()) {
-            proxy = proxies.create(admin, definition.id(), principal.id(), substitute.id(), starts, starts.plusSeconds(3600), "未来代理来源");
+            proxy = proxies.create(admin, definition.id(), ApprovalProxy.Scope.VERSION, principal.id(), substitute.id(), starts, starts.plusSeconds(3600), "未来代理来源");
         }
         var task = submit();
         assertThat(notifications.candidates(starts, null)).filteredOn(value -> value.proxyId().equals(proxy.id()) && value.taskId().equals(task.getId()))
@@ -141,7 +141,7 @@ class ApprovalProxyNotificationsIntegrationTest {
 
     @Test void grantBeforeSubmissionAndFutureStartAreFoundWithoutChangingNativeTasks() throws Exception {
         Instant starts = Instant.now().plusSeconds(3);
-        var proxy = proxies.create(admin, definition.id(), principal.id(), substitute.id(), starts, starts.plusSeconds(60), "未来代理");
+        var proxy = proxies.create(admin, definition.id(), ApprovalProxy.Scope.VERSION, principal.id(), substitute.id(), starts, starts.plusSeconds(60), "未来代理");
         var task = submit(); var candidate = candidate(proxy, task);
         assertThat(notifications.candidates(Instant.now(), null)).noneMatch(value -> value.proxyId().equals(candidate.proxyId()) && value.taskId().equals(candidate.taskId()));
         assertThat(notifications.candidates(starts, null)).anyMatch(value -> value.proxyId().equals(candidate.proxyId()) && value.taskId().equals(candidate.taskId()));
@@ -220,7 +220,7 @@ class ApprovalProxyNotificationsIntegrationTest {
 
     @Test void expirationSuppressesQueuedExternalNoticeAndCannotResumeUnknownDelivery() throws Exception {
         enableEmail(); var task = submit(); Instant ends = Instant.now().plusSeconds(3);
-        var proxy = proxies.create(admin, definition.id(), principal.id(), substitute.id(), Instant.now(), ends, "短期代理");
+        var proxy = proxies.create(admin, definition.id(), ApprovalProxy.Scope.VERSION, principal.id(), substitute.id(), Instant.now(), ends, "短期代理");
         notifications.pending(candidate(proxy, task)); var delivery = delivery();
         var claim = deliveries.claim(delivery.id(), Instant.now()); assertThat(claim).isNotNull();
         deliveries.finish(claim.delivery(), Outcome.unknown(FailureCode.SMTP_RESULT_UNKNOWN), Instant.now());
@@ -250,7 +250,7 @@ class ApprovalProxyNotificationsIntegrationTest {
 
     @Test void expiryWhileWaitingForRecipientLockSuppressesAtTheActualObservationTime() throws Exception {
         enableEmail(); var task = submit(); Instant ends = Instant.now().plusSeconds(5);
-        var proxy = proxies.create(admin, definition.id(), principal.id(), substitute.id(), Instant.now(), ends, "等待期间到期");
+        var proxy = proxies.create(admin, definition.id(), ApprovalProxy.Scope.VERSION, principal.id(), substitute.id(), Instant.now(), ends, "等待期间到期");
         notifications.pending(candidate(proxy, task)); var delivery = delivery();
         var held = new CountDownLatch(1); var waiting = new CountDownLatch(1); var release = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
@@ -352,6 +352,33 @@ class ApprovalProxyNotificationsIntegrationTest {
         assertThat(read("/notifications", substituteToken, 200).path("items")).hasSize(2);
     }
 
+    @Test void urgingRemindsTheCurrentProxyOnceWithoutTheCommentAndRevocationStopsItsExternalNotice() throws Exception {
+        enableEmail(); var task = submit(); var proxy = grant();
+        String application = (String) runtime.getVariable(task.getProcessInstanceId(), "applicationId");
+        var receipt = write("/applications/" + application + "/urge", applicantToken, Map.of("comment", "私密催办留言"), 200);
+        assertThat(receipt.path("recipients").asInt()).isEqualTo(2);
+        assertThat(read("/notifications", principalToken, 200).path("items").toString()).contains("私密催办留言");
+        var messages = read("/notifications", substituteToken, 200).path("items");
+        assertThat(messages.findValuesAsText("kind")).containsExactly("TASK_URGED");
+        assertThat(messages.toString()).doesNotContain("私密催办留言", "私密标题", "PRIVATE-", "私密节点", "private-value");
+        assertThat(sourceCount()).isEqualTo(1);
+        var delivery = lifecycleDelivery("TASK_URGED");
+        assertThat(notifications.deliveryAllowed(delivery, Instant.now())).isTrue();
+        proxies.revoke(admin, proxy.id(), 1, "原审批人返岗"); grant();
+        assertThat(deliveries.claim(delivery.id(), Instant.now())).isNull();
+        assertThat(deliveryStore.find(delivery.id()).orElseThrow().progress().status()).isEqualTo(Status.SUPPRESSED);
+        assertThat(version(task)).isEqualTo(2); assertThat(current(task).getAssignee()).isNull();
+    }
+
+    @Test void proxyUrgeIsNoLongerSentOutsideAfterTheTaskIsHandled() throws Exception {
+        enableEmail(); var task = submit(); grant();
+        String application = (String) runtime.getVariable(task.getProcessInstanceId(), "applicationId");
+        write("/applications/" + application + "/urge", applicantToken, Map.of(), 200);
+        var delivery = lifecycleDelivery("TASK_URGED");
+        write("/tasks/" + task.getId() + "/actions", principalToken, Map.of("action", "APPROVE", "expectedVersion", 2), 200);
+        assertThat(notifications.deliveryAllowed(delivery, Instant.now())).isFalse();
+    }
+
     @Test void lifecycleAppendFailureRollsBackRuntimeAndSameRequestRecoversOnlyOnce() throws Exception {
         enableEmail(); var task = submit(); grant();
         String application = (String) runtime.getVariable(task.getProcessInstanceId(), "applicationId");
@@ -424,7 +451,7 @@ class ApprovalProxyNotificationsIntegrationTest {
 
     @Test void expiryAfterAudienceCaptureCannotPersistAnExpiredLifecycleSource() throws Exception {
         var task = submit(); Instant ends = Instant.now().plusSeconds(6);
-        proxies.create(admin, definition.id(), principal.id(), substitute.id(), Instant.now(), ends, "状态变更期间到期");
+        proxies.create(admin, definition.id(), ApprovalProxy.Scope.VERSION, principal.id(), substitute.id(), Instant.now(), ends, "状态变更期间到期");
         String application = (String) runtime.getVariable(task.getProcessInstanceId(), "applicationId");
         String administrator = identity(admin.userId(), Set.of("ADMIN"));
         var waiting = new CountDownLatch(1); var release = new CountDownLatch(1);
@@ -475,7 +502,7 @@ class ApprovalProxyNotificationsIntegrationTest {
         var otherSubstitute = organization.createPerson(admin, "other-substitute", "另一代理人", true, true);
         String otherToken = identity(otherSubstitute.subject(), Set.of("APPROVER"));
         definition = shared("ANY", List.of(principal, other)); grant();
-        proxies.create(admin, definition.id(), other.id(), otherSubstitute.id(), Instant.now(), Instant.now().plusSeconds(3600), "另一直接代理");
+        proxies.create(admin, definition.id(), ApprovalProxy.Scope.VERSION, other.id(), otherSubstitute.id(), Instant.now(), Instant.now().plusSeconds(3600), "另一直接代理");
         String firstApplication = submittedApplication().path("id").asText(), secondApplication = submittedApplication().path("id").asText();
         var first = tasksFor(firstApplication).stream().filter(task -> principal.subject().equals(task.getAssignee())).findFirst().orElseThrow();
         var second = tasksFor(secondApplication).stream().filter(task -> other.subject().equals(task.getAssignee())).findFirst().orElseThrow();
@@ -539,7 +566,7 @@ class ApprovalProxyNotificationsIntegrationTest {
         String id = created.path("id").asText(); return write("/applications/" + id + "/submit", applicantToken, Map.of("expectedVersion", 1), 200);
     }
     private ApprovalProxy grant() {
-        return proxies.create(admin, definition.id(), principal.id(), substitute.id(), Instant.now(), Instant.now().plusSeconds(3600), "临时代理");
+        return proxies.create(admin, definition.id(), ApprovalProxy.Scope.VERSION, principal.id(), substitute.id(), Instant.now(), Instant.now().plusSeconds(3600), "临时代理");
     }
     private FlowableApprovalProxyNotifications.Candidate candidate(ApprovalProxy proxy, Task task) {
         String id = (String) runtime.getVariable(task.getProcessInstanceId(), "applicationId");

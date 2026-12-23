@@ -32,6 +32,7 @@ class S3ObjectStorageClientTest {
     private Map<String, byte[]> bucketObjects;
     private AtomicReference<String> lastAuthHeader;
     private S3ObjectStorageClient s3Client;
+    private volatile boolean deleteFailure;
 
     @BeforeEach
     void setup() throws IOException {
@@ -69,6 +70,12 @@ class S3ObjectStorageClientTest {
                 }
                 exchange.sendResponseHeaders(200, data.length);
                 exchange.getResponseBody().write(data);
+                exchange.close();
+                return;
+            }
+            if ("DELETE".equals(method)) {
+                if (deleteFailure) exchange.sendResponseHeaders(503, -1);
+                else exchange.sendResponseHeaders(bucketObjects.remove(path) == null ? 404 : 204, -1);
                 exchange.close();
                 return;
             }
@@ -127,5 +134,33 @@ class S3ObjectStorageClientTest {
                 .isInstanceOf(DomainException.class)
                 .extracting(ex -> ((DomainException) ex).code())
                 .isEqualTo(ErrorCode.FILE_INTEGRITY_FAILED.name());
+    }
+
+    @Test
+    void removingADraftFileDeletesOnlyItsObjectAndFailuresDoNotEscape(@TempDir Path tempDir) throws Exception {
+        LocalDocumentStore store = new LocalDocumentStore(tempDir.toAbsolutePath().toString(), 1024 * 1024, s3Client);
+        var removed = stored(store, "草稿附件");
+        var retained = stored(store, "其他附件");
+
+        deleteFailure = true;
+        store.remove(removed);
+        assertThat(store.readIfPresent(removed)).isPresent();
+
+        deleteFailure = false;
+        store.remove(removed);
+        assertThat(store.readIfPresent(removed)).isEmpty();
+        assertThat(store.readIfPresent(retained)).isPresent();
+        assertThat(lastAuthHeader.get()).startsWith("AWS4-HMAC-SHA256 Credential=AKIA_TEST_KEY/");
+        // 已不存在的对象按已删除处理，重复清理不报错。
+        store.remove(removed);
+    }
+
+    private static LocalDocumentStore.Content stored(LocalDocumentStore store, String text) throws Exception {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        var content = new LocalDocumentStore.Content(UUID.randomUUID(), bytes.length,
+                HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+        Path staged = store.stage(content, new ByteArrayInputStream(bytes));
+        try { store.publish(content, staged); } finally { store.discard(staged); }
+        return content;
     }
 }

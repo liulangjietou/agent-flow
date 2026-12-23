@@ -1,6 +1,7 @@
 package io.agentflow.approval.process;
 
 import io.agentflow.common.ErrorCode;
+import io.agentflow.approval.model.TaskAction;
 import io.agentflow.approval.repository.ApplicationRepository;
 import io.agentflow.approval.service.TaskRecipientDirectory;
 import io.agentflow.common.DomainException;
@@ -34,6 +35,7 @@ import java.util.UUID;
 public class FlowableApprovalResponsibilities implements TaskListener {
     public static final String SNAPSHOT_PREFIX = "agentflowApprovalResponsibilities_";
     public static final String DECISIONS_PREFIX = "agentflowApprovedSubjects_";
+    private static final String PRIOR_APPROVERS = "agentflowPriorApprovers";
     private final ApplicationRepository applications;
     private final TaskRecipientDirectory directory;
     private final FlowableOrganizationMembers organization;
@@ -60,6 +62,8 @@ public class FlowableApprovalResponsibilities implements TaskListener {
         if (ExpenseBudgetReviewProgress.automatic(task)) return;
         if (!TaskListener.EVENTNAME_COMPLETE.equals(task.getEventName()) || task.getAssignee() == null) throw invalidScope();
         if (task.getTenantId() == null || !task.getTenantId().equals(task.getVariable("tenantId"))) throw invalidScope();
+        // 会签中的反对票同样完成任务，但不是批准。
+        if (TaskAction.REJECT.name().equals(task.getVariable("lastAction"))) return;
         recordParticipant(task.getProcessInstanceId(), task.getTaskDefinitionKey(), task.getAssignee());
     }
 
@@ -70,6 +74,23 @@ public class FlowableApprovalResponsibilities implements TaskListener {
         if (expense.node(task.getTaskDefinitionKey()).stage() != ExpenseProcessPolicy.Stage.RECEIPT) throw invalidScope();
         recordParticipant(task.getProcessInstanceId(), task.getTaskDefinitionKey(), receivedBy);
     }
+
+    /** 追加审批人时，原审批人的同意计入本节点批准人，并且不能再次取得同一任务。 */
+    public void recordPriorApproval(Task task, String subject) {
+        var subjects = new TreeSet<>(priorApprovers(task));
+        subjects.add(subject);
+        tasks.setVariableLocal(task.getId(), PRIOR_APPROVERS, json.write(new Decisions(List.copyOf(subjects))));
+        tasks.addUserIdentityLink(task.getId(), subject, FlowableProxyParticipation.PRIOR_APPROVER_LINK);
+        recordParticipant(task.getProcessInstanceId(), task.getTaskDefinitionKey(), subject);
+    }
+
+    /** 本任务上已经同意并追加他人的审批人，没有追加过时为空。 */
+    public List<String> priorApprovers(Task task) {
+        return tasks.getVariableLocal(task.getId(), PRIOR_APPROVERS) instanceof String stored ? json.read(stored, Decisions.class).subjects() : List.of();
+    }
+
+    /** 退回后节点重新办理，旧批准人不再约束后续选人。 */
+    void clearApprovals(String processInstanceId, String nodeId) { runtime.removeVariableLocal(processInstanceId, DECISIONS_PREFIX + nodeId); }
 
     private void recordParticipant(String processInstanceId, String nodeId, String subject) {
         String variable = DECISIONS_PREFIX + nodeId;
@@ -141,6 +162,7 @@ public class FlowableApprovalResponsibilities implements TaskListener {
 
     /** 实际办理和变更责任人共享冻结约束，不因新增任职或后续发布而重新解释。 */
     public boolean allows(Task task, String subject) {
+        if (priorApprovers(task).contains(subject)) return false;
         var snapshot = snapshot(task);
         if (snapshot != null && snapshot.excludedSubjects().contains(subject)) return false;
         var expense = expenseSnapshot(task);
@@ -150,7 +172,7 @@ public class FlowableApprovalResponsibilities implements TaskListener {
     /** 选择器一次读取本节点快照，避免逐个候选重复读取引擎变量。 */
     public List<String> allowedTargets(Task task, List<String> subjects) {
         var snapshot = snapshot(task);
-        var excluded = new TreeSet<String>();
+        var excluded = new TreeSet<>(priorApprovers(task));
         if (snapshot != null) excluded.addAll(snapshot.excludedSubjects());
         var expense = expenseSnapshot(task);
         if (expense != null) excluded.addAll(expenseExcluded(expense, task.getTaskDefinitionKey(), key -> tasks.getVariable(task.getId(), key)));

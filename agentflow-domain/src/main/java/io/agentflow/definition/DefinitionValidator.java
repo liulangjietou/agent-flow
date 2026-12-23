@@ -90,10 +90,16 @@ public final class DefinitionValidator {
                     catch (io.agentflow.common.DomainException invalid) { errors.add(invalid.code() + ":" + n.id()); }
                 }
             }
-            if (n.properties().containsKey(ApprovalPolicy.MODE_PROPERTY) || n.properties().containsKey(ApprovalPolicy.PERCENTAGE_PROPERTY)) {
+            if (n.properties().containsKey(ApprovalPolicy.MODE_PROPERTY) || n.properties().containsKey(ApprovalPolicy.PERCENTAGE_PROPERTY)
+                    || n.properties().containsKey(ApprovalPolicy.REJECTION_PROPERTY)) {
                 if (n.type() != NodeType.USER_TASK) errors.add("APPROVAL_MODE_REQUIRES_USER_TASK:" + n.id());
                 else {
-                    try { n.approvalPolicy(); }
+                    try {
+                        // 费用单据的批准证据要求每个已完成任务都是同意，不能混入反对票。
+                        if (n.approvalPolicy().rejection() == ApprovalPolicy.RejectionPolicy.VOTE && ExpenseFormContract.structured(formSchema)) {
+                            errors.add("APPROVAL_REJECTION_POLICY_EXPENSE_UNSUPPORTED:" + n.id());
+                        }
+                    }
                     catch (io.agentflow.common.DomainException invalid) { errors.add(invalid.code() + ":" + n.id()); }
                 }
             }
@@ -127,7 +133,10 @@ public final class DefinitionValidator {
                 }
             }
         }
-        if (formSchema != null) validateFieldNodes(formSchema.fields(), nodes, errors);
+        if (formSchema != null) {
+            validateFieldNodes(formSchema.fields(), nodes, errors);
+            validateEditableFields(formSchema, nodes, errors);
+        }
         long starts = graph.nodes().stream().filter(n -> n.type() == NodeType.START).count();
         long ends = graph.nodes().stream().filter(n -> n.type() == NodeType.END).count();
         if (starts != 1) errors.add("START_COUNT_MUST_BE_ONE");
@@ -282,6 +291,20 @@ public final class DefinitionValidator {
         }
         return visited != nodeIds.size();
     }
+    /** 可编辑只授予人工审批；审批人在提交时已按来源字段确定，中途修改不会改变名单，因此不允许编辑来源字段。 */
+    private static void validateEditableFields(FormSchema schema, Map<String, Node> nodes, List<String> errors) {
+        var assigneeSources = nodes.values().stream().map(node -> node.properties().get("assigneeRule")).filter(FormAssigneePolicy::isFieldRule)
+                .map(rule -> rule.substring(FormAssigneePolicy.PREFIX.length()).split(":", 2)[0]).collect(java.util.stream.Collectors.toSet());
+        for (var field : schema.fields()) {
+            for (var node : nodes.values()) {
+                if (field.editableAt(node.id()) && (node.type() != NodeType.USER_TASK || node.properties().containsKey("expenseStage")
+                        || assigneeSources.contains(field.key()) || !field.canBeEditedAt(node.id()))) {
+                    errors.add("FIELD_EDIT_UNSUPPORTED:" + field.key() + ":" + node.id());
+                }
+            }
+        }
+    }
+
     private static void validateFieldNodes(List<FormSchema.Field> fields, Map<String, Node> nodes, List<String> errors) {
         for (var field : fields) {
             if (field.nodeAccess() != null) for (String nodeId : field.nodeAccess().keySet()) {

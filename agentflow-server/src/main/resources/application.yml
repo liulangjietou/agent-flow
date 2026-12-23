@@ -32,6 +32,12 @@ flowable:
   process-definition-location-prefix: classpath:/processes/
 
 agentflow:
+  organization:
+    # 允许审批人自助设置代理；默认只能由管理员设置。
+    self-service-proxies-enabled: ${AGENTFLOW_SELF_SERVICE_PROXIES_ENABLED:false}
+  urge:
+    # 同一申请两次催办的最短间隔，ISO-8601 时长。
+    interval: ${AGENTFLOW_URGE_INTERVAL:PT1H}
   notifications:
     proxy-reminders-enabled: ${AGENTFLOW_PROXY_REMINDERS_ENABLED:true}
     delivery-worker-enabled: ${AGENTFLOW_NOTIFICATION_DELIVERY_WORKER_ENABLED:false}
@@ -90,6 +96,9 @@ agentflow:
       jdbc-enabled: ${AGENTFLOW_JDBC_SESSIONS:false}
     backchannel:
       enabled: ${AGENTFLOW_OIDC_BACKCHANNEL_LOGOUT:false}
+    # 到期前用身份源签发的刷新令牌续期；启用后刷新令牌保存在服务端会话。
+    refresh:
+      enabled: ${AGENTFLOW_OIDC_SESSION_REFRESH:false}
   web:
     allowed-origin: ${AGENTFLOW_WEB_ORIGIN:http://localhost:5173}
 

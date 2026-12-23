@@ -66,7 +66,7 @@ export function serviceTaskInputIssue(source: FormField | undefined, parameter: 
   if (!(parameter.type === 'TEXT' ? ['TEXT', 'TEXTAREA', 'SELECT'].includes(source.type) : parameter.type === source.type)) return '字段类型与参数不同'
   const visibility = ownValue(source.nodeAccess ?? {}, nodeId) ?? (source.sensitive ? 'MASKED' : 'READ_ONLY')
   if (visibility !== 'READ_ONLY') return '此节点须具有字段的只读权限，隐藏或脱敏字段不能外发'
-  if ((source.sensitive || Object.values(source.nodeAccess ?? {}).some(value => value !== 'READ_ONLY')) && !parameter.sensitive) return '此参数未声明敏感性，不能接收受限制字段'
+  if ((source.sensitive || Object.values(source.nodeAccess ?? {}).some(value => value === 'MASKED' || value === 'HIDDEN')) && !parameter.sensitive) return '此参数未声明敏感性，不能接收受限制字段'
   return ''
 }
 

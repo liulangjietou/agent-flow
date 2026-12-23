@@ -1,7 +1,7 @@
 import type { WorkspaceIconName } from './workspaceIcons'
 
 /** 工作空间已有页面标识，同时是路由名称与路径段；导航展示不授予业务权限。@author owlzhangfq@gmail.com */
-export const workspacePages = ['expense-reports', 'account-mappings', 'expense-configuration', 'organization', 'proxies', 'webhooks', 'audit', 'transfer', 'calendars', 'guide', 'examples', 'operations', 'api', 'notifications', 'started', 'drafts', 'handled', 'workbench', 'designer', 'templates', 'applications', 'assist', 'expense', 'cashier', 'system'] as const
+export const workspacePages = ['expense-reports', 'account-mappings', 'expense-configuration', 'organization', 'proxies', 'my-proxies', 'webhooks', 'audit', 'transfer', 'calendars', 'guide', 'examples', 'operations', 'api', 'notifications', 'started', 'drafts', 'handled', 'workbench', 'designer', 'templates', 'applications', 'assist', 'expense', 'cashier', 'system'] as const
 export type WorkspacePage = typeof workspacePages[number]
 
 /** 判断任意值（如路由名称）是否为已知页面。 */
@@ -19,6 +19,7 @@ export const workspaceMenu: { label: string; items: WorkspaceMenuItem[] }[] = [
     { page: 'started', label: '我发起', icon: 'send' },
     { page: 'drafts', label: '我的草稿', icon: 'draft' },
     { page: 'handled', label: '已办记录', icon: 'check' },
+    { page: 'my-proxies', label: '我的代理', icon: 'mapping' },
     { page: 'notifications', label: '消息中心', icon: 'bell' },
     { page: 'applications', label: '申请记录', icon: 'records' }
   ] },

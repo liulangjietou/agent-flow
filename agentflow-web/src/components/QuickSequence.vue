@@ -22,7 +22,7 @@ function kind(id: string, branches: boolean) {
   if (type === 'EXCLUSIVE_GATEWAY') return branches ? '条件分支' : '条件汇合'
   return type === 'START' ? '开始' : type === 'END' ? '结束' : type === 'SERVICE_TASK' ? '服务任务' : type === 'SUB_PROCESS' ? '子流程' : type === 'EVENT_WAIT' ? '事件等待' : type === 'TIMER_WAIT' ? '定时等待' : type === 'COPY' ? '抄送' : '审批步骤'
 }
-const rule = (node: GraphNode) => `${isCountersignMode(node.properties.approvalMode) ? approvalPolicyLabel(node.properties.approvalMode, node.properties.approvalPercentage) + ' · ' : ''}${assigneeLabel(node.properties.assigneeRule ?? '')}`
+const rule = (node: GraphNode) => `${isCountersignMode(node.properties.approvalMode) ? approvalPolicyLabel(node.properties.approvalMode, node.properties.approvalPercentage, node.properties.rejectionPolicy) + ' · ' : ''}${assigneeLabel(node.properties.assigneeRule ?? '')}`
 </script>
 <template>
   <div class="quick-sequence">

@@ -16,6 +16,7 @@ import io.agentflow.definition.DefinitionModels.DefinitionDraft;
 import io.agentflow.definition.DefinitionModels.DraftStatus;
 import io.agentflow.definition.DefinitionModels.NodeType;
 import io.agentflow.expense.ExpenseProcessPolicy;
+import io.agentflow.organization.ApprovalProxy;
 import io.agentflow.organization.ApprovalProxyRepository;
 import io.agentflow.organization.ApprovalProxyRepository.ActiveProxy;
 import io.agentflow.organization.ApprovalProxyUse;
@@ -49,11 +50,13 @@ public class FlowableApprovalProxyAccess {
     private final TaskService tasks;
     private final HistoryService history;
     private final FlowableApprovalResponsibilities responsibilities;
+    private final FlowableNodeReturns returns;
 
     /** 组织提供限期与人员事实，防腐层负责比对引擎任务和当前业务范围。 */
     public FlowableApprovalProxyAccess(ApprovalProxyRepository proxies, DefinitionDraftRepository definitions,
             ApplicationRepository applications, SubmissionRoundRepository rounds, RepositoryService engineDefinitions,
-            TaskService tasks, HistoryService history, FlowableApprovalResponsibilities responsibilities) {
+            TaskService tasks, HistoryService history, FlowableApprovalResponsibilities responsibilities,
+            FlowableNodeReturns returns) {
         this.proxies = proxies;
         this.definitions = definitions;
         this.applications = applications;
@@ -62,6 +65,7 @@ public class FlowableApprovalProxyAccess {
         this.tasks = tasks;
         this.history = history;
         this.responsibilities = responsibilities;
+        this.returns = returns;
     }
 
     /** 单次读取共用观察时刻；调用方在只读事务内使用，不把此快照缓存为后续办理授权。 */
@@ -90,10 +94,15 @@ public class FlowableApprovalProxyAccess {
         var grants = new ArrayList<GrantScope>();
         for (var active : proxies.activeForSubstitute(tenantId, recipient, observedAt)) {
             var definition = definitions.findById(tenantId, active.proxy().definitionId()).orElse(null);
-            if (definition == null || definition.status() != DraftStatus.PUBLISHED || definition.version() > Integer.MAX_VALUE) continue;
-            var nativeDefinition = engineDefinitions.createProcessDefinitionQuery().processDefinitionTenantId(tenantId)
-                    .processDefinitionKey(definition.key()).processDefinitionVersion((int) definition.version()).singleResult();
-            if (nativeDefinition != null) grants.add(new GrantScope(active, definition, nativeDefinition.getId()));
+            if (definition == null || definition.status() != DraftStatus.PUBLISHED) continue;
+            var covered = active.proxy().scope() == ApprovalProxy.Scope.PROCESS
+                    ? definitions.findPublishedVersions(tenantId, definition.key()) : List.of(definition);
+            for (var version : covered) {
+                if (version.version() > Integer.MAX_VALUE) continue;
+                var nativeDefinition = engineDefinitions.createProcessDefinitionQuery().processDefinitionTenantId(tenantId)
+                        .processDefinitionKey(version.key()).processDefinitionVersion((int) version.version()).singleResult();
+                if (nativeDefinition != null) grants.add(new GrantScope(active, version, nativeDefinition.getId()));
+            }
         }
         return List.copyOf(grants);
     }
@@ -205,8 +214,8 @@ public class FlowableApprovalProxyAccess {
                 .anyMatch(pending -> recipient.equals(pending.getAssignee())
                         || recipient.equals(tasks.getVariable(pending.getId(), FlowableCountersignRuntime.USER)));
         if (ownPending) return false;
-        return history.createHistoricTaskInstanceQuery().processInstanceId(task.getProcessInstanceId())
-                .taskDefinitionKey(task.getTaskDefinitionKey()).taskAssignee(recipient).finished().list().stream()
+        return returns.sinceLatest(task.getProcessInstanceId(), history.createHistoricTaskInstanceQuery().processInstanceId(task.getProcessInstanceId())
+                .taskDefinitionKey(task.getTaskDefinitionKey()).taskAssignee(recipient).finished().list()).stream()
                 .noneMatch(completed -> completed.getDeleteReason() == null);
     }
 

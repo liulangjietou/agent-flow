@@ -196,8 +196,8 @@ class SubprocessDeploymentIntegrationTest {
     void preflightRejectsAChildWithoutAnActualApprovalPath() {
         var graph = new Graph(List.of(new Node("start", "开始", NodeType.START, Map.of()), new Node("end", "结束", NodeType.END, Map.of())),
                 List.of(new Edge("a", "start", "end", "")));
-        var child = definitions.create("demo", key(), "没有人工审批的旧定义", graph, schema("total"));
-        definitions.publish(ADMIN, child.id(), 0, "保持既有普通定义能力的夹具");
+        // 新流程已不能发布免审路径，这里直接部署，还原检查收紧前已经存在的子流程版本。
+        var child = deploy(key(), graph, schema("total"));
         assertThat(definitions.inspect("demo", callGraph(child.key(), 1, "amount", "total"), schema("amount"), key()).errors())
                 .contains("SUBPROCESS_REQUIRES_APPROVAL_PATH:call");
     }

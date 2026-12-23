@@ -58,6 +58,21 @@ class ApprovalProxyLifecycleMigrationTest {
         assertThat(migration.migrate().migrationsExecuted).isZero(); assertThat(migration.validateWithResult().validationSuccessful).isTrue();
     }
 
+    @Test void proxyUrgeSourcesRequireAReminderTimeAndKeepEarlierRules() {
+        var source = new DriverManagerDataSource("jdbc:h2:mem:proxy-urge-migration-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
+        Flyway.configure().dataSource(source).load().migrate(); var jdbc = new JdbcTemplate(source);
+        String clause = jdbc.queryForObject("SELECT check_clause FROM information_schema.check_constraints WHERE LOWER(constraint_name)='ck_proxy_notification_kind_v141'", String.class);
+        assertThat(clause).contains("TASK_URGED", "TASK_PENDING", "APPLICATION_PAUSED");
+        jdbc.execute("SET REFERENTIAL_INTEGRITY FALSE");
+        String insert = "INSERT INTO approval_proxy_notification(tenant_id,proxy_id,task_id,kind,inbox_id,event_version) VALUES ('original','proxy','task',?,?,?)";
+        assertThatThrownBy(() -> jdbc.update(insert, "TASK_URGED", id(), 0)).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update(insert, "TASK_PENDING", id(), 3)).isInstanceOf(DataIntegrityViolationException.class);
+        jdbc.update(insert, "TASK_URGED", id(), 1000);
+        jdbc.update(insert, "TASK_URGED", id(), 2000);
+        jdbc.update(insert, "APPLICATION_PAUSED", id(), 3);
+        assertThatThrownBy(() -> jdbc.update(insert, "TASK_URGED", id(), 1000)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     private static void message(JdbcTemplate jdbc, String id, String tenant, String kind) {
         jdbc.update("""
                 INSERT INTO notification_inbox(id,tenant_id,recipient_id,event_key,application_id,title,business_no,kind,actor_id,task_id,round_no,created_at,content)

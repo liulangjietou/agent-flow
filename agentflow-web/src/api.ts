@@ -1,4 +1,5 @@
 import { agentPath, readExpenseAgent, readAgentPreview, validateAgentMutation, readHandlingReads, validateReadRecovery, type AgentScope, type AgentPreview, type ExpenseAgentView } from './expenseAgent.js'
+import type { EnterpriseSession } from './sessionRefresh'
 import { handlingPath, readHandlingTasks, validateHandlingReceipt, readAgentUsage, type HandlingTask, type HandlingStart, type HandlingInspect, type HandlingReceipt } from './expenseHandling.js'
 import { readProjectOwners } from './expenseProjectApproval.js'
 import { readPriorRequestPage, readPriorAssessments } from './expensePriorControl.js'
@@ -18,7 +19,7 @@ import { riskPath, readRiskInput, readRiskPage, readRiskDetail, readRiskCalendar
 import { expenseAssistPath, readExpenseAssistPreview, readExpenseAssistPage, readExpenseAssistDetail, validateExpenseAssistReceipt, type ExpenseAssistRequest, type ExpenseAssistGenerate, type ExpenseAssistConfirm, type ExpenseAssistDismiss, type ExpenseAssistReceipt } from './expenseDraftAssist.js'
 import { extractionPath, readExtractionOptions, readExtractionPage, readExtractionDetail, validateExtractionReceipt, type ExtractionReceipt, type ExtractionGenerate, type ExtractionReview } from './invoiceExtraction.js'
 import { readNotificationPreferences, validateNotificationPreferencesReceipt, type NotificationPreferences, type NotificationPreferencesInput } from './notificationPreferences.js'
-import { approvalProxyPath, readApprovalProxy, readApprovalProxyPage, validateApprovalProxyReceipt, type ApprovalProxyInput, type ApprovalProxyReceipt } from './approvalProxies.js'
+import { approvalProxyPath, myApprovalProxyPath, readApprovalProxy, readApprovalProxyPage, readMyApprovalProxyPage, validateApprovalProxyReceipt, type MyApprovalProxyInput, type MyProxyOptions, type ApprovalProxyInput, type ApprovalProxyReceipt } from './approvalProxies.js'
 import { syncPath, type SyncPlanReceipt, type SyncReceipt, type SyncSelection } from './organizationSync.js'
 import { readSyncBatches, readSyncDetail, readSyncLocalPage, readSyncOverview, readSyncPlan, readSyncPlans, readSyncTransitions, validateSyncReceipt } from './organizationSyncRead.js'
 import { readInitializationState, validateInitializationReceipt, type InitializationReceipt, type InitializationRequest } from './tenantInitialization.js'
@@ -42,6 +43,7 @@ import type { AssistRunDetail, AssistRunFilter, AssistRunPage, AssistInputOption
 import type { WebhookFilters, WebhookPage, WebhookTarget, WebhookDetail, WebhookItem, WebhookOverview, WebhookOverviewFilters } from './webhooks'
 import type { RoundDiagram } from './roundDiagram'
 import { validateTimerReceipt, type TimerView, type TimerRetryInput, type TimerReceipt } from './timerWaits.js'
+import { validateReassignmentReceipt, type TaskReassignmentInput, type TaskReassignmentReceipt } from './taskReassignment.js'
 import { validateInstanceReceipt, type InstanceControlAction, type InstanceControlInput, type InstanceControlView } from './instanceControl.js'
 import type { AuditSearchFilters, AuditSearchPage } from './auditSearch'
 import type { ApplicationSearchFilters, ApplicationSearchPage } from './applicationSearch'
@@ -61,6 +63,8 @@ import type { FormAssigneeOption } from './formAssignees'
 import type { ApiDocument } from './apiReference'
 import { PendingWrites, type WriteRequest } from './pendingWrites.js'
 import { validateTaskAssignmentReceipt } from './taskActions.js'
+import { validateTaskFieldsReceipt, type TaskFieldsInput, type TaskFieldsReceipt } from './taskFields.js'
+import { validateTaskRoutingReceipt, type TaskAppendInput, type TaskReturnInput, type TaskRoutingReceipt } from './taskRouting.js'
 import { validateCountersignReceipt, type CountersignInput, type CountersignReceipt, type CountersignView } from './countersignMembership.js'
 import type { PaymentCallbackPage, PaymentCallbackDetail, PaymentCallbackView } from './paymentCallbacks'
 import { readEventDirectory, readEventVersions, readEventOption, readEventContract, readEventContractHistory, readEventInboxItem, readEventInboxPage, readEventInboxHistory, readEventWaits, validateEventMutation, type EventDirectory, type EventVersions, type EventOption, type EventContract, type EventContractHistory, type EventPublication, type EventAvailabilityInput, type EventInboxItem, type EventInboxPage, type EventInboxHistory, type EventRetryInput, type EventWaitView } from './events.js'
@@ -88,7 +92,7 @@ import type { PlanItem, PlanDetail, PlanCreate, PlanRevise, PlanReceipt, PlanVer
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api/v1'
 
 /** 登录方式由部署配置决定，防伪令牌只保留在内存。@author owlzhangfq@gmail.com */
-export interface AuthOptions { mode: 'DEMO' | 'OIDC' | 'UNCONFIGURED'; loginUrl?: string; csrfHeader?: string; csrfToken?: string; csrfParameter?: string; providerLogoutUrl?: string }
+export interface AuthOptions { mode: 'DEMO' | 'OIDC' | 'UNCONFIGURED'; loginUrl?: string; csrfHeader?: string; csrfToken?: string; csrfParameter?: string; providerLogoutUrl?: string; sessionRefreshUrl?: string }
 const AUTH_OPTIONS_TIMEOUT_MS = 10_000
 let authentication: AuthOptions | null = null
 let requestActor: Pick<Actor, 'tenantId' | 'userId'> | null = null
@@ -177,7 +181,7 @@ export interface SystemCheckReport {
 }
 export type TaskAction = 'CLAIM' | 'RELEASE' | 'TRANSFER' | 'DELEGATE' | 'RESOLVE' | 'RETURN' | 'REJECT' | 'APPROVE'
 /** 当前可操作的任务快照；动作由服务端按委派状态限制。@author owlzhangfq@gmail.com */
-export interface Task { taskId: string; taskName: string; assignee?: string; applicationId: string; createdAt: string; version: number; owner?: string; delegationState: 'NONE' | 'PENDING' | 'RESOLVED'; allowedActions: TaskAction[]; countersign?: { total: number; completed: number; mode?: 'ALL' | 'ANY' | 'PERCENT'; percentage?: number | null; required?: number }; dueAt?: string | null; canActDirectly?: boolean; proxyOptions?: ApprovalProxyOption[] }
+export interface Task { taskId: string; taskName: string; assignee?: string; applicationId: string; createdAt: string; version: number; owner?: string; delegationState: 'NONE' | 'PENDING' | 'RESOLVED'; allowedActions: TaskAction[]; countersign?: { total: number; completed: number; mode?: 'ALL' | 'ANY' | 'PERCENT'; percentage?: number | null; required?: number; rejected?: number | null }; dueAt?: string | null; canActDirectly?: boolean; proxyOptions?: ApprovalProxyOption[] }
 /** 本次任务的直接代理依据；是否仍有效由提交时重新核对。@author owlzhangfq@gmail.com */
 export interface ApprovalProxyOption {
   proxyId: string; revision: number; definitionId: string; principalId: string; principal: string; startsAt: string; endsAt: string
@@ -235,7 +239,7 @@ export interface WorkspaceQuery { view?: 'started' | 'drafts'; q?: string; statu
 /** 消息保留发生时摘要；访问申请与任务仍需实时授权。@author owlzhangfq@gmail.com */
 export interface InboxMessage {
   id: string; applicationId: string; title: string; businessNo: string; actor: string; roundNo: number
-  kind: 'SUPPLIER_PAYABLE_RESULT' | 'SUPPLIER_PAYABLE_ATTENTION' | 'EXPENSE_PARTIAL_ADJUSTMENT_RESULT' | 'EXPENSE_PARTIAL_ADJUSTMENT_ATTENTION' | 'EXPENSE_ADJUSTMENT_RESULT' | 'EXPENSE_ADJUSTMENT_ATTENTION' | 'DISBURSEMENT_RETURN_RESULT' | 'DISBURSEMENT_RETURN_ATTENTION' | 'REPAYMENT_RESULT' | 'REPAYMENT_ATTENTION' | 'REPAYMENT_REVIEW_RESULT' | 'REPAYMENT_REVIEW_ATTENTION' | 'BUDGET_ADJUSTMENT_RESULT' | 'BUDGET_ADJUSTMENT_ATTENTION' | 'EXPENSE_RETURN_RESULT' | 'EXPENSE_RETURN_ATTENTION' | 'SUPPLIER_RETURN_RESULT' | 'SUPPLIER_RETURN_ATTENTION' | 'SUPPLIER_ADJUSTMENT_RESULT' | 'SUPPLIER_ADJUSTMENT_ATTENTION' | 'SUPPLIER_SETTLEMENT_RESULT' | 'SUPPLIER_SETTLEMENT_ATTENTION' | 'REVERSAL_RESULT' | 'REVERSAL_ATTENTION' | 'REVERSAL_CHECK_RESULT' | 'REVERSAL_CHECK_ATTENTION' | 'EXPENSE_SETTLEMENT_RESULT' | 'EXPENSE_SETTLEMENT_ATTENTION' | 'BUDGET_RESULT' | 'BUDGET_ATTENTION' | 'VOUCHER_RESULT' | 'VOUCHER_ATTENTION' | 'SUPPLIER_PAYMENT_RESULT' | 'SUPPLIER_PAYMENT_ATTENTION' | 'PAYMENT_RESULT' | 'PAYMENT_ATTENTION' | 'ADVANCE_OVERDUE' | 'TASK_ESCALATED' | 'TASK_URGED' | 'COMMENT_MENTIONED' | 'APPLICATION_SUBMITTED' | 'TASK_PENDING' | 'APPLICATION_RETURNED' | 'APPLICATION_REJECTED' | 'APPLICATION_APPROVED' | 'APPLICATION_REVOKED' | 'APPLICATION_WITHDRAWN' | 'APPLICATION_CANCELLED' | 'TASK_TRANSFERRED' | 'TASK_DELEGATED' | 'TASK_RESOLVED' | 'TASK_OVERDUE' | 'APPLICATION_COPIED' | 'EXPENSE_ADJUSTED' | 'TASK_COUNTERSIGN_REMOVED' | 'TASK_COUNTERSIGN_COMPLETED' | 'APPLICATION_PAUSED' | 'APPLICATION_RESUMED'
+  kind: 'SUPPLIER_PAYABLE_RESULT' | 'SUPPLIER_PAYABLE_ATTENTION' | 'EXPENSE_PARTIAL_ADJUSTMENT_RESULT' | 'EXPENSE_PARTIAL_ADJUSTMENT_ATTENTION' | 'EXPENSE_ADJUSTMENT_RESULT' | 'EXPENSE_ADJUSTMENT_ATTENTION' | 'DISBURSEMENT_RETURN_RESULT' | 'DISBURSEMENT_RETURN_ATTENTION' | 'REPAYMENT_RESULT' | 'REPAYMENT_ATTENTION' | 'REPAYMENT_REVIEW_RESULT' | 'REPAYMENT_REVIEW_ATTENTION' | 'BUDGET_ADJUSTMENT_RESULT' | 'BUDGET_ADJUSTMENT_ATTENTION' | 'EXPENSE_RETURN_RESULT' | 'EXPENSE_RETURN_ATTENTION' | 'SUPPLIER_RETURN_RESULT' | 'SUPPLIER_RETURN_ATTENTION' | 'SUPPLIER_ADJUSTMENT_RESULT' | 'SUPPLIER_ADJUSTMENT_ATTENTION' | 'SUPPLIER_SETTLEMENT_RESULT' | 'SUPPLIER_SETTLEMENT_ATTENTION' | 'REVERSAL_RESULT' | 'REVERSAL_ATTENTION' | 'REVERSAL_CHECK_RESULT' | 'REVERSAL_CHECK_ATTENTION' | 'EXPENSE_SETTLEMENT_RESULT' | 'EXPENSE_SETTLEMENT_ATTENTION' | 'BUDGET_RESULT' | 'BUDGET_ATTENTION' | 'VOUCHER_RESULT' | 'VOUCHER_ATTENTION' | 'SUPPLIER_PAYMENT_RESULT' | 'SUPPLIER_PAYMENT_ATTENTION' | 'PAYMENT_RESULT' | 'PAYMENT_ATTENTION' | 'ADVANCE_OVERDUE' | 'TASK_ESCALATED' | 'COMMENT_MENTIONED' | 'APPLICATION_SUBMITTED' | 'TASK_PENDING' | 'APPLICATION_RETURNED' | 'APPLICATION_REJECTED' | 'APPLICATION_APPROVED' | 'APPLICATION_REVOKED' | 'APPLICATION_WITHDRAWN' | 'APPLICATION_CANCELLED' | 'TASK_TRANSFERRED' | 'TASK_DELEGATED' | 'TASK_RESOLVED' | 'TASK_OVERDUE' | 'TASK_URGED' | 'APPLICATION_COPIED' | 'EXPENSE_ADJUSTED' | 'TASK_COUNTERSIGN_REMOVED' | 'TASK_COUNTERSIGN_COMPLETED' | 'APPLICATION_PAUSED' | 'APPLICATION_RESUMED'
   taskId?: string; nodeName?: string; createdAt: string; readAt?: string; content?: string | null
 }
 /** 个人消息列表和未读总数。@author owlzhangfq@gmail.com */
@@ -370,6 +374,30 @@ function historyQuery(query: object) {
   return params.size ? '?' + params.toString() : ''
 }
 
+/** 流程发起范围；空规则表示全员可发起。@author owlzhangfq@gmail.com */
+export interface StartScopeChange { tenantId: string; processKey: string; revision: number; rules: string[]; changedBy: string; authorizedRole: string; changedAt: string; reason: string }
+/** 当前范围、可选对象与最近调整。@author owlzhangfq@gmail.com */
+export interface StartScope { processKey: string; revision: number; rules: string[]; options: AssigneeOption[]; history: StartScopeChange[] }
+
+/** 催办结果只含人数，不公开处理人名单。@author owlzhangfq@gmail.com */
+export interface UrgeReceipt { applicationId: string; roundNo: number; recipients: number; nextAllowedAt: string }
+/** 草稿删除确认。@author owlzhangfq@gmail.com */
+export interface DraftDeletionReceipt { applicationId: string; businessNo: string }
+
+/** 未单独配置文案的错误按状态给出中文处理建议；保留错误码，服务端故障附追踪号，便于管理员定位。@author owlzhangfq@gmail.com */
+function readableFailure(status: number, code: string, message: string, traceId?: string): string {
+  const trace = traceId && /^[\w-]{1,128}$/.test(traceId) ? `，追踪号 ${traceId}` : ''
+  if (status >= 500) return `${status === 503 ? '服务暂时不可用，请稍后重试' : '系统处理失败，操作结果请以刷新后的数据为准'}。如需协助，请向管理员提供错误码 ${code}${trace}。`
+  // 服务端已给出中文说明时直接采用。
+  if (/[\u4e00-\u9fff]/.test(message)) return message
+  const advice = status === 409 ? '数据或状态已经变化，请刷新后重试'
+    : status === 403 ? '当前账号没有执行此操作的权限'
+      : status === 404 ? '记录不存在或当前账号无权查看'
+        : status === 413 ? '提交内容过大，请精简后重试'
+          : code === 'INVALID_REQUEST' ? '提交内容未通过校验，请检查必填项和长度' : '填写内容或当前状态不符合要求，请核对后重试'
+  return `${advice}（${code}${trace}）。`
+}
+
 async function request<T>(path: string, init: RequestInit = {}, format: 'json' | 'xlsx' | 'binary' | 'zip' = 'json'): Promise<T> {
   const headers = new Headers(init.headers)
   if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
@@ -392,9 +420,17 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
     let message = `请求失败（${response.status}）`
     let code = 'HTTP_ERROR'
     let details: ApiError['details']
-    try { const body = await response.json() as { message?: string; code?: string; details?: ApiError['details'] }; message = body.message ?? message; code = body.code ?? code; details = body.details } catch { /* 已收到明确状态码，保留错误分类。 */ }
+    let traceId: string | undefined
+    try { const body = await response.json() as { message?: string; code?: string; details?: ApiError['details']; traceId?: string }; message = body.message ?? message; code = body.code ?? code; details = body.details; traceId = body.traceId } catch { /* 已收到明确状态码，保留错误分类。 */ }
     const messages: Record<string, string> = {
       NOT_FOUND: '记录不存在或当前账号无权查看，请刷新列表或返回原入口。',
+      BUSINESS_NO_EXISTS: '此业务单号已被使用，请更换单号后重试。',
+      DOMAIN_RULE_VIOLATION: '当前申请状态不支持此操作，请刷新后核对。',
+      INVALID_DEFINITION: '流程配置未通过校验，请按提示修改后重试。',
+      PROCESS_DEFINITION_NOT_FOUND: '流程版本不存在或尚未发布，请重新选择流程。',
+      DEFINITION_NOT_PUBLISHED: '此流程版本尚未发布，请重新选择流程。',
+      REQUEST_BODY_TOO_LARGE: '提交内容过大，请精简后重试。',
+      DEPENDENCY_UNAVAILABLE: '系统依赖的服务暂时不可用，请稍后重试。',
       ATTACHMENT_NOT_READY: '附件尚未上传完成，请恢复上传后再提交。',
       ATTACHMENT_TOO_LARGE: '文件超过当前部署的大小上限，请选择其他文件。',
       ATTACHMENT_QUOTA_EXCEEDED: '本申请累计上传已达到限制，请联系管理员核对存储配置。移除引用不会释放历史文件占用。',
@@ -402,6 +438,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       ATTACHMENT_STORAGE_UNAVAILABLE: '附件存储未配置或暂时不可用，请联系管理员。',
       ATTACHMENT_INTEGRITY_FAILED: '文件缺失或完整性校验失败，未提供下载。请联系管理员核对备份和存储。',
       INVALID_ATTACHMENT_REFERENCE: '附件不属于本申请的这个字段，请重新上传。',
+      SESSION_REFRESH_UNAVAILABLE: '当前登录无法自动续期，请在到期前保存内容并重新登录。',
       CSRF_INVALID: '会话验证信息已失效，请刷新登录状态后恢复原操作。',
       AUDIT_EXPORT_LIMIT_EXCEEDED: '匹配操作超过 10,000 条，请按操作日期、账号或关联申请缩小筛选后再导出。未生成截断文件。',
       AUDIT_EXPORT_BUSY: '服务正在生成另一份审计导出，请稍后重试。',
@@ -432,7 +469,15 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       NOTIFICATION_CONSENT_REVOKED: '当前收件资格或原通知偏好已失效，不能重试旧提醒。',
       NOTIFICATION_BINDING_UNAVAILABLE: '原收件绑定不可用或已经变更，不能把旧提醒改投新地址。',
       NOTIFICATION_DUPLICATE_ACK_REQUIRED: '接收方可能已经收到，请明确确认可能重复后再重试。',
+      TASK_FIELD_NOT_EDITABLE: '当前节点不能修改这些字段，请刷新任务后重试。', TASK_FIELD_CHANGE_CONFLICT: '内容没有变化，或修改会清除、影响你无权修改的其他字段，未保存。',
+      TASK_RETURN_TARGET_UNAVAILABLE: '不能退回到所选节点，请刷新任务后重新选择。', TASK_ROUTING_UNSUPPORTED: '这类申请的审批步骤是固定的，不能退回节点或追加审批人。',
+      TASK_RELEASE_AFTER_APPROVAL: '上一位审批人已同意并指定由你继续审批，请直接作出决定或转交。', APPROVAL_REJECTION_POLICY_INVALID: '按票统计驳回只适用于“任一人通过”和“按比例会签”。',
+      SELF_SERVICE_PROXY_DISABLED: '本系统未开放自助设置代理，请联系管理员。',
+      START_SCOPE_DENIED: '你不在这个流程的可发起范围内，请联系流程管理员。', INVALID_START_SCOPE: '发起范围无效，请核对所选人员和调整说明。',
+      URGE_TOO_FREQUENT: '刚刚已经提醒过处理人，请稍后再催办。', URGE_NO_RECIPIENTS: '当前没有可以提醒的其他处理人。',
+      INSTANCE_PAUSED: '本轮审批已暂停，请管理员恢复后再操作。',
       COUNTERSIGN_ASSIGNMENT_FIXED: '会签任务不能转交、释放或重新领取；可委派协助后回交，或使用独立加减签入口。',
+      APPROVAL_PATH_REQUIRED: '按当前填写内容，此流程不经任何审批就会结束，申请未提交。请联系流程管理员补齐审批步骤并发布新版本。',
       COUNTERSIGN_NO_MEMBERS: '会签节点当前没有有效审批人，本次操作未生效，请联系管理员补齐审批名单。',
       APPROVAL_RESPONSIBILITY_NO_MEMBERS: '按职责分离规则排除冲突人员后无人可办，本次操作未生效。请联系流程管理员核对审批名单。',
       APPROVAL_RESPONSIBILITY_CONFLICT: '所选人员与本节点的职责分离规则冲突，请重新选择。',
@@ -495,7 +540,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
     if (authentication?.mode === 'OIDC' && (response.status === 401 || code === 'CSRF_INVALID') && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('agentflow:authentication-required'))
     }
-    throw { status: response.status, code, message: messages[code] ?? message, details } satisfies ApiError
+    throw { status: response.status, code, message: messages[code] ?? readableFailure(response.status, code, message, traceId), details } satisfies ApiError
   }
   try {
     if (format === 'zip') {
@@ -606,7 +651,7 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
   const actor = requestActor ? { ...requestActor } : null
   const result = await request(operation.path, { method: operation.method, body: operation.body, headers: { 'Idempotency-Key': key } })
   if (operation.path.startsWith(syncPath + '/')) validateSyncReceipt(result, operation.path, operation.body!)
-  if (operation.path === approvalProxyPath || /^\/organization\/approval-proxies\/[^/?]+\/revoke$/.test(operation.path)) validateApprovalProxyReceipt(result, operation.path, operation.body!)
+  if (operation.path === approvalProxyPath || operation.path === myApprovalProxyPath || /^\/(organization\/approval-proxies|my-approval-proxies)\/[^/?]+\/revoke$/.test(operation.path)) validateApprovalProxyReceipt(result, operation.path, operation.body!)
   if (operation.path === '/system/initialization') validateInitializationReceipt(result, JSON.parse(operation.body!) as InitializationRequest, actor)
   if (operation.path === '/notifications/preferences') validateNotificationPreferencesReceipt(result, JSON.parse(operation.body!) as NotificationPreferencesInput)
   const notificationRetry = /^\/notifications\/deliveries\/([^/?]+)\/retry$/.exec(operation.path)
@@ -621,8 +666,14 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
   validateEventMutation(result, operation.path, operation.body ?? '{}')
   const membership = /^\/tasks\/([^/?]+)\/countersign-changes$/.exec(operation.path)
   if (membership) validateCountersignReceipt(result as CountersignReceipt, decodeURIComponent(membership[1]!), JSON.parse(operation.body!) as CountersignInput)
+  const routing = /^\/tasks\/([^/?]+)\/(return-to-node|additional-approver)$/.exec(operation.path)
+  if (routing) validateTaskRoutingReceipt(result, decodeURIComponent(routing[1]!), routing[2] === 'return-to-node' ? 'RETURN_TO_NODE' : 'APPEND_APPROVER', JSON.parse(operation.body!))
+  const filling = /^\/tasks\/([^/?]+)\/fields$/.exec(operation.path)
+  if (filling) validateTaskFieldsReceipt(result, decodeURIComponent(filling[1]!), JSON.parse(operation.body!))
   const timer = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/timers\/([^/?]+)\/retry$/.exec(operation.path)
   if (timer) validateTimerReceipt(result as TimerReceipt, decodeURIComponent(timer[1]!), Number(timer[2]), decodeURIComponent(timer[3]!), JSON.parse(operation.body!) as TimerRetryInput)
+  const reassignment = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/runtime\/tasks\/([^/?]+)\/reassign$/.exec(operation.path)
+  if (reassignment) validateReassignmentReceipt(result, decodeURIComponent(reassignment[1]!), Number(reassignment[2]), decodeURIComponent(reassignment[3]!), JSON.parse(operation.body!) as TaskReassignmentInput)
   const instance = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/runtime\/(pause|resume|terminate)$/.exec(operation.path)
   if (instance) validateInstanceReceipt(result as InstanceControlView, decodeURIComponent(instance[1]!), Number(instance[2]), instance[3] as InstanceControlAction, JSON.parse(operation.body!) as InstanceControlInput)
   if (/^\/applications\/[^/?]+\/draft-assist-runs(?:\/[^/?]+\/review)?$/.test(operation.path)) validateDraftReceipt(result, operation.path, operation.body!)
@@ -690,6 +741,9 @@ export const api = {
   eventInboxHistory: (id: string, beforeVersion: number | undefined, signal: AbortSignal) => request<EventInboxHistory>(`/integrations/events/${encodeURIComponent(id)}/history` + historyQuery({ limit: 25, beforeVersion }), { signal, cache: 'no-store' }).then(value => readEventInboxHistory(value, id, beforeVersion)),
   retryEvent: (id: string, input: EventRetryInput) => write<EventInboxItem>(`/integrations/events/${encodeURIComponent(id)}/retry`, 'POST', '重新处理原事件', input),
   eventWaits: (id: string, round: number, signal: AbortSignal) => request<EventWaitView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/event-waits`, { signal, cache: 'no-store' }).then(value => readEventWaits(value, id, round)),
+  reassignableTasks: (id: string, round: number, signal: AbortSignal) => request<unknown>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime/tasks`, { signal, cache: 'no-store' }),
+  reassignmentTargets: (id: string, round: number, taskId: string, signal: AbortSignal) => request<unknown>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime/tasks/${encodeURIComponent(taskId)}/targets`, { signal, cache: 'no-store' }),
+  reassignTask: (id: string, round: number, taskId: string, input: TaskReassignmentInput) => write<TaskReassignmentReceipt>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime/tasks/${encodeURIComponent(taskId)}/reassign`, 'POST', '改派在途待办', input),
   instanceControl: (id: string, round: number, signal: AbortSignal) => request<InstanceControlView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime`, { signal, cache: 'no-store' }),
   controlInstance: (id: string, round: number, action: InstanceControlAction, input: InstanceControlInput) => write<InstanceControlView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/runtime/${action}`, 'POST', action === 'pause' ? '暂停本轮审批' : action === 'resume' ? '恢复本轮审批' : '终止本轮审批', input),
   timerWaits: (id: string, round: number, signal: AbortSignal) => request<TimerView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/timers`, { signal, cache: 'no-store' }),
@@ -897,7 +951,8 @@ export const api = {
         || options.mode === 'OIDC' && (options.loginUrl !== '/api/v1/auth/oidc/authorize/enterprise'
           || options.csrfHeader !== 'X-CSRF-TOKEN' || !options.csrfToken || API_BASE !== '/api/v1'
           || options.providerLogoutUrl != null && (options.providerLogoutUrl !== '/api/v1/auth/oidc/logout/enterprise'
-            || options.csrfParameter !== '_csrf'))) {
+            || options.csrfParameter !== '_csrf')
+          || options.sessionRefreshUrl != null && options.sessionRefreshUrl !== '/api/v1/auth/session/refresh')) {
       throw { status: 0, code: 'AUTH_CONFIGURATION_INVALID', message: '登录配置无效，企业登录需要使用同源入口，请联系管理员。' } satisfies ApiError
     }
     authentication = options
@@ -927,6 +982,10 @@ export const api = {
   preflightOrganizationSync: (id: string, body: { expectedVersion: number; selections: SyncSelection[] }) => write<SyncPlanReceipt>(syncPath + '/batches/' + encodeURIComponent(id) + '/preflight', 'POST', '保存组织同步核对计划', body),
   applyOrganizationSync: (id: string, body: { expectedVersion: number; planId: string; comment?: string }) => write<SyncReceipt>(syncPath + '/batches/' + encodeURIComponent(id) + '/apply', 'POST', '应用已核对的组织同步计划', body),
   approvalProxies: async (personId: string | undefined, afterId: string | undefined, signal: AbortSignal) => readApprovalProxyPage(await request(approvalProxyPath + historyQuery({ personId, afterId, limit: 30 }), { signal, cache: 'no-store' })),
+  myApprovalProxies: async (afterId: string | undefined, signal: AbortSignal) => readMyApprovalProxyPage(await request(myApprovalProxyPath + historyQuery({ afterId, limit: 30 }), { signal, cache: 'no-store' })),
+  myApprovalProxyOptions: (person: string, process: string, signal: AbortSignal) => request<MyProxyOptions>(myApprovalProxyPath + '/options?' + new URLSearchParams({ person, process }), { signal, cache: 'no-store' }),
+  createMyApprovalProxy: (body: MyApprovalProxyInput) => write<ApprovalProxyReceipt>(myApprovalProxyPath, 'POST', '设置我的代理', body),
+  revokeMyApprovalProxy: (id: string, body: { expectedRevision: number; reason: string }) => write<ApprovalProxyReceipt>(myApprovalProxyPath + '/' + encodeURIComponent(id) + '/revoke', 'POST', '撤销我的代理', body),
   approvalProxy: async (id: string, signal: AbortSignal) => readApprovalProxy(await request(approvalProxyPath + '/' + encodeURIComponent(id), { signal, cache: 'no-store' }), id),
   createApprovalProxy: (body: ApprovalProxyInput) => write<ApprovalProxyReceipt>(approvalProxyPath, 'POST', '创建审批代理', body),
   revokeApprovalProxy: (id: string, body: { expectedRevision: number; reason: string }) => write<ApprovalProxyReceipt>(approvalProxyPath + '/' + encodeURIComponent(id) + '/revoke', 'POST', '撤销审批代理', body),
@@ -951,6 +1010,8 @@ export const api = {
   workspaceHandled: (query: WorkspaceQuery, signal: AbortSignal) => request<WorkspacePage<WorkspaceHandled>>('/workspace/handled' + historyQuery(query), { signal }),
   definitionPublication: (id: string, signal: AbortSignal) => request<PublicationResponse>(`/process-definitions/${encodeURIComponent(id)}/publication`, { signal }),
   definitionAvailabilityHistory: (id: string, beforeRevision: number | undefined, signal: AbortSignal) => request<DefinitionAvailabilityHistory>(`/process-definitions/${encodeURIComponent(id)}/availability-history?limit=30${beforeRevision === undefined ? '' : '&beforeRevision=' + beforeRevision}`, { signal }),
+  definitionStartScope: (id: string, signal?: AbortSignal) => request<StartScope>(`/process-definitions/${encodeURIComponent(id)}/start-scope`, { signal }),
+  changeDefinitionStartScope: (id: string, body: { expectedRevision: number; rules: string[]; reason: string }) => write<StartScope>(`/process-definitions/${encodeURIComponent(id)}/start-scope`, 'POST', '调整流程发起范围', body),
   changeDefinitionAvailability: (id: string, body: DefinitionAvailabilityInput) => write<Definition>(`/process-definitions/${encodeURIComponent(id)}/availability`, 'POST', body.startEnabled ? '恢复流程版本' : '停用流程版本', body),
   compareDefinition: (baselineId: string, body: ComparisonInput, signal: AbortSignal) => request<ComparisonResult>('/process-definitions/' + encodeURIComponent(baselineId) + '/compare', { method: 'POST', body: JSON.stringify(body), signal }),
   simulateDesign: (body: SimulationInput, signal: AbortSignal) => request<SimulationResult>('/process-definitions/simulate', { method: 'POST', body: JSON.stringify(body), signal }),
@@ -982,6 +1043,15 @@ export const api = {
   applicationAudit: (id: string, query: HistoryQuery = {}) => request<HistoryPage>('/applications/' + encodeURIComponent(id) + '/audit' + historyQuery(query)),
   login: (body: { tenantId: string; username: string; password: string }) => request<{ token: string; user: Actor }>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   me: () => request<{ actor: Actor }>('/auth/me'),
+  refreshSession: async () => {
+    const expected = requestActor
+    const session = await request<EnterpriseSession>('/auth/session/refresh', { method: 'POST', cache: 'no-store' })
+    if (!expected || session?.actor?.tenantId !== expected.tenantId || session.actor.userId !== expected.userId || !Array.isArray(session.actor.roles)
+        || typeof session.expiresAt !== 'string' || !Number.isFinite(Date.parse(session.expiresAt))) {
+      throw { status: 0, code: 'INVALID_RESPONSE', message: '会话续期结果无法核对，当前登录仍按原到期时间有效。' } satisfies ApiError
+    }
+    return session
+  },
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   prepareProviderLogout: async () => {
     const original = requestActor
@@ -1035,6 +1105,12 @@ export const api = {
   budgetNotificationTarget: (id: string, signal: AbortSignal) => request<BudgetNotificationTarget>(`/notifications/${encodeURIComponent(id)}/budget-target`, { signal, cache: 'no-store' }),
   voucherNotificationTarget: (id: string, signal: AbortSignal) => request<VoucherNotificationTarget>(`/notifications/${encodeURIComponent(id)}/voucher-target`, { signal, cache: 'no-store' }),
   taskRecipients: (taskId: string, signal: AbortSignal) => request<string[]>(`/tasks/${encodeURIComponent(taskId)}/recipients`, { signal }),
+  taskRouting: (taskId: string, signal: AbortSignal) => request<unknown>(`/tasks/${encodeURIComponent(taskId)}/routing`, { signal, cache: 'no-store' }),
+  taskFields: (taskId: string, signal: AbortSignal) => request<unknown>(`/tasks/${encodeURIComponent(taskId)}/fields`, { signal, cache: 'no-store' }),
+  fillTaskFields: (taskId: string, body: TaskFieldsInput) => write<TaskFieldsReceipt>(`/tasks/${encodeURIComponent(taskId)}/fields`, 'POST', '填写审批节点字段', body),
+  fieldChanges: (id: string, signal: AbortSignal) => request<unknown>(`/applications/${encodeURIComponent(id)}/field-changes`, { signal, cache: 'no-store' }),
+  returnTaskToNode: (taskId: string, body: TaskReturnInput) => write<TaskRoutingReceipt>(`/tasks/${encodeURIComponent(taskId)}/return-to-node`, 'POST', '退回到指定节点', body),
+  appendApprover: (taskId: string, body: TaskAppendInput) => write<TaskRoutingReceipt>(`/tasks/${encodeURIComponent(taskId)}/additional-approver`, 'POST', '同意并追加审批人', body),
   taskCountersignMembers: (taskId: string, signal: AbortSignal) => request<CountersignView>(`/tasks/${encodeURIComponent(taskId)}/countersign-members`, { signal, cache: 'no-store' }),
   changeCountersignMembers: (taskId: string, body: CountersignInput) => write<CountersignReceipt>(`/tasks/${encodeURIComponent(taskId)}/countersign-changes`, 'POST', body.action === 'ADD' ? '增加必要会签人' : '移除未决会签任务', body),
   taskAction: (taskId: string, body: TaskActionInput) => write<{ taskId: string; action: string; applicationStatus: string; version: number }>(`/tasks/${encodeURIComponent(taskId)}/actions`, 'POST', '处理审批任务', body),
@@ -1055,8 +1131,12 @@ export const api = {
   applicationInitiatorRequirements: (id: string, signal: AbortSignal) => request<InitiatorRequirementsView>(`/applications/${encodeURIComponent(id)}/initiator-requirements`, { signal, cache: 'no-store' }),
   submitApplication: (id: string, expectedVersion: number, initiatorAppointmentId?: string) => write<Application>(`/applications/${encodeURIComponent(id)}/submit`, 'POST', '提交申请', { expectedVersion, ...(initiatorAppointmentId ? { initiatorAppointmentId } : {}) }),
   withdrawApplication: (id: string, body: { expectedVersion: number; comment?: string }) => write<Application>(`/applications/${encodeURIComponent(id)}/withdraw`, 'POST', '撤回申请', body),
+  deleteDraft: (id: string, body: { expectedVersion: number }) => write<DraftDeletionReceipt>(`/applications/${encodeURIComponent(id)}/delete`, 'POST', '删除草稿', body),
+  urgeApplication: (id: string, body: { comment?: string }) => write<UrgeReceipt>(`/applications/${encodeURIComponent(id)}/urge`, 'POST', '催办审批', body),
   cancelApplication: (id: string, body: { expectedVersion: number; comment?: string }) => write<Application>(`/applications/${encodeURIComponent(id)}/cancel`, 'POST', '作废申请', body),
   definitionAssignees: (signal: AbortSignal) => request<AssigneeOption[]>('/process-definitions/assignee-options', { signal }),
+  organizationChoices: (kind: string, name: string, signal: AbortSignal) => request<unknown>(`/organization/choices?kind=${kind}&name=${encodeURIComponent(name)}`, { signal, cache: 'no-store' }),
+  organizationChoiceNames: (kind: string, ids: string[]) => request<unknown>(`/organization/choices/names?kind=${kind}&ids=${ids.join(',')}`, { cache: 'no-store' }),
   formAssigneeOptions: (signal: AbortSignal) => request<FormAssigneeOption[]>('/process-definitions/form-assignee-options', { signal, cache: 'no-store' }),
   searchDefinitions: (filters: DefinitionCatalogFilters, signal: AbortSignal) => request<DefinitionCatalogPage>('/process-definitions/search?' + new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== undefined && value !== '').map(([key, value]) => [key, String(value)])), { signal }),
   getDefinition: (id: string, signal?: AbortSignal) => request<Definition>(`/process-definitions/${encodeURIComponent(id)}`, { signal }),

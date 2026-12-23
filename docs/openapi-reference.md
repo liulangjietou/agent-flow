@@ -69,8 +69,14 @@
 工作日历管理、历史与试算仅允许 ADMIN。写请求携带原修订及幂等键，试算明确指定 revision 且为只读 POST。详见[工作日历与期限试算](business-calendars.md)。
 
 申请人可通过 `/applications/{id}/cancel` 作废草稿、已退回或已撤回的申请。Application 当前状态允许 CANCELLED；原 SubmissionRound 和已办当时状态保持原结论，不能统一改成作废。详见[申请作废](application-cancellation.md)。
+- `/applications/{id}/urge` 催办当前处理人，`/applications/{id}/delete` 删除从未提交的草稿，详见[申请人操作](applicant-actions.md)。
 
 管理员可用 `GET /api/v1/operations/applications` 检索租户申请摘要，按创建时间稳定分页；筛选和角色边界见 [管理员申请检索](application-search.md)。原 `/applications` 数组接口仍作为兼容入口，管理员 UI 已切换为分页查询。
+
+## 组织选择与节点填写
+
+- `/organization/choices` 和 `/organization/choices/names` 供人员、部门字段查找和回显名称，见[表单规则](form-rules.md)。
+- `/tasks/{taskId}/fields` 读取和保存当前节点可填写的字段，`/applications/{id}/field-changes` 读取修改记录，见[审批节点填写字段](task-fields.md)。
 
 ## 字段权限预览
 

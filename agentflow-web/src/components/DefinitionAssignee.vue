@@ -2,12 +2,12 @@
 import { computed, onUnmounted, reactive, watch } from 'vue'
 import { api } from '../api'
 import { assigneeLabel, DefinitionAssigneesQuery } from '../definitionAssignees'
-import { approvalModes, isCountersignMode } from '../approvalPolicy'
-import { formAssigneeParts, formAssigneeFields, formAssigneeRelations } from '../formAssignees'
+import { approvalModes, countsRejections, isCountersignMode } from '../approvalPolicy'
+import { formAssigneeParts, formAssigneeFields, formAssigneeRelations, formAssigneeRelationsFor } from '../formAssignees'
 import type { FormSchema } from '../formSchema'
 
-const props = defineProps<{ modelValue: string; approvalMode?: string; approvalPercentage?: string; scopeKey: string; disabled: boolean; formSchema?: FormSchema | null }>()
-const emit = defineEmits<{ 'update:modelValue': [rule: string]; policy: [mode: string, percentage: string | undefined]; beforeChange: [] }>()
+const props = defineProps<{ modelValue: string; approvalMode?: string; approvalPercentage?: string; rejectionPolicy?: string; scopeKey: string; disabled: boolean; formSchema?: FormSchema | null }>()
+const emit = defineEmits<{ 'update:modelValue': [rule: string]; policy: [mode: string, percentage: string | undefined, rejection: string | undefined]; beforeChange: [] }>()
 const query = reactive(new DefinitionAssigneesQuery(api.definitionAssignees))
 const users = computed(() => query.options.filter(option => option.rule.startsWith('user:')))
 const roles = computed(() => query.options.filter(option => option.rule.startsWith('role:')))
@@ -22,12 +22,14 @@ function chooseSource(event: Event) {
   const next = (event.target as HTMLSelectElement).value
   if (props.disabled || !['directory', 'field', 'project'].includes(next) || next === source.value || (next === 'project' && !expenseForm.value)) return
   emit('beforeChange'); emit('update:modelValue', next === 'project' ? 'expense:projectOwners' : next === 'field' ? 'field::PERSON' : '')
-  if (next === 'project') emit('policy', 'ALL', undefined)
+  if (next === 'project') emit('policy', 'ALL', undefined, undefined)
 }
 function chooseField(event: Event) {
   const field = (event.target as HTMLSelectElement).value
   if (props.disabled || !fromField.value || !fields.value.some(value => value.key === field)) return
-  emit('beforeChange'); emit('update:modelValue', `field:${field}:${fieldSelection.value.relation}`)
+  const relations = formAssigneeRelationsFor(fields.value.find(value => value.key === field)?.type)
+  const relation = relations.some(value => value.value === fieldSelection.value.relation) ? fieldSelection.value.relation : relations[0]!.value
+  emit('beforeChange'); emit('update:modelValue', `field:${field}:${relation}`)
 }
 function chooseRelation(event: Event) {
   const relation = (event.target as HTMLSelectElement).value
@@ -43,11 +45,16 @@ function choose(event: Event) {
 function chooseMode(event: Event) {
   const mode = (event.target as HTMLSelectElement).value
   if (props.disabled || (fromProject.value && mode !== 'ALL') || !approvalModes.some(value => value === mode) || mode === (props.approvalMode ?? 'SINGLE')) return
-  emit('beforeChange'); emit('policy', mode, mode === 'PERCENT' ? props.approvalPercentage : undefined)
+  emit('beforeChange'); emit('policy', mode, mode === 'PERCENT' ? props.approvalPercentage : undefined, countsRejections(mode) ? props.rejectionPolicy : undefined)
+}
+function chooseRejection(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  if (props.disabled || !countsRejections(props.approvalMode) || !['TERMINATE', 'VOTE'].includes(value)) return
+  emit('beforeChange'); emit('policy', props.approvalMode!, props.approvalPercentage, value === 'VOTE' ? value : undefined)
 }
 /** 保留用户原始输入，由发布校验报告非法比例；不擅自四舍五入或补默认值。 */
 function choosePercentage(event: Event) {
-  if (!props.disabled && !fromProject.value && props.approvalMode === 'PERCENT') emit('policy', 'PERCENT', (event.target as HTMLInputElement).value)
+  if (!props.disabled && !fromProject.value && props.approvalMode === 'PERCENT') emit('policy', 'PERCENT', (event.target as HTMLInputElement).value, props.rejectionPolicy)
 }
 watch(() => [props.scopeKey, fromProject.value] as const, ([scope, project]) => {
   if (project) query.clear()
@@ -70,6 +77,13 @@ onUnmounted(() => query.clear())
     <label v-if="approvalMode === 'PERCENT' && !fromProject">通过比例（%）
       <input :value="approvalPercentage ?? ''" inputmode="numeric" placeholder="填写 1 至 100 的整数" :disabled="disabled" @focus="emit('beforeChange')" @input="choosePercentage" />
     </label>
+    <label v-if="countsRejections(approvalMode) && !fromProject && (!expenseForm || rejectionPolicy)">有人驳回时
+      <select :value="rejectionPolicy ?? 'TERMINATE'" :disabled="disabled" @change="chooseRejection">
+        <option value="TERMINATE">立即结束本轮</option>
+        <option value="VOTE" :disabled="expenseForm">计为反对票 · 无法达到通过人数时才结束</option>
+        <option v-if="rejectionPolicy && !['TERMINATE', 'VOTE'].includes(rejectionPolicy)" :value="rejectionPolicy">已有配置待修正：{{ rejectionPolicy }}</option>
+      </select>
+    </label>
     <label>选人来源<select :value="source" :disabled="disabled" @change="chooseSource"><option value="directory">指定人员、组织或任职关系</option><option value="field">申请表单中的选择</option><option v-if="expenseForm || fromProject" value="project">本轮项目负责人 · 固定全员会签</option></select></label>
     <template v-if="fromProject">
       <p>从本次费用分摊涉及的项目读取可信负责人，提交时固定全部项目与原负责人。同一人负责多个项目只需办理一次，仍保留每个项目的责任来源。申请人本人按本轮任职上溯到直属主管。</p>
@@ -78,8 +92,8 @@ onUnmounted(() => query.clear())
       <p>节点职责须选择“项目负责人全员会签”，费用明细须设为可见只读；表单须有必填布尔字段 hasProjectAllocation。含项目的路径必须经过本节点，无项目路径须跳过本节点。</p>
     </template>
     <template v-else-if="fromField">
-      <label>来源字段<select :value="fieldSelection.fieldKey" :disabled="disabled || !fields.length" @change="chooseField"><option value="">请选择必填单选字段</option><option v-if="fieldSelection.fieldKey && !fields.some(field => field.key === fieldSelection.fieldKey)" :value="fieldSelection.fieldKey">{{ fieldSelection.fieldKey }}（来源已失效）</option><option v-for="field in fields" :key="field.key" :value="field.key">{{ field.label }} · {{ field.key }}</option></select></label>
-      <label>组织关系<select :value="fieldSelection.relation" :disabled="disabled" @change="chooseRelation"><option v-if="!formAssigneeRelations.some(value => value.value === fieldSelection.relation)" :value="fieldSelection.relation">待修复关系：{{ fieldSelection.relation || '未选择' }}</option><option v-for="relation in formAssigneeRelations" :key="relation.value" :value="relation.value">{{ relation.label }}</option></select></label>
+      <label>来源字段<select :value="fieldSelection.fieldKey" :disabled="disabled || !fields.length" @change="chooseField"><option value="">请选择必填的单选、人员或部门字段</option><option v-if="fieldSelection.fieldKey && !fields.some(field => field.key === fieldSelection.fieldKey)" :value="fieldSelection.fieldKey">{{ fieldSelection.fieldKey }}（来源已失效）</option><option v-for="field in fields" :key="field.key" :value="field.key">{{ field.label }} · {{ field.key }}</option></select></label>
+      <label>组织关系<select :value="fieldSelection.relation" :disabled="disabled" @change="chooseRelation"><option v-if="!formAssigneeRelations.some(value => value.value === fieldSelection.relation)" :value="fieldSelection.relation">待修复关系：{{ fieldSelection.relation || '未选择' }}</option><option v-for="relation in formAssigneeRelationsFor(fields.find(field => field.key === fieldSelection.fieldKey)?.type)" :key="relation.value" :value="relation.value">{{ relation.label }}</option></select></label>
       <p v-if="!fields.length" role="alert" class="assignee-error">请先添加顶层必填单选字段，并从组织目录添加选项。</p>
       <p v-else-if="!fields.some(field => field.key === fieldSelection.fieldKey)" role="alert" class="assignee-error">请选择有效来源字段；已有配置不会自动替换。</p>
       <p>提交时根据所选组织固定本轮名单，退回或撤回后重提会重新解析。组织关系缺失、没有审批人或冻结人员失去审批资格时阻止推进。</p>

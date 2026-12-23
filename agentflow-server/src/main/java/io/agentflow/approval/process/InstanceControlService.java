@@ -94,11 +94,13 @@ public class InstanceControlService {
         var round = rounds.findByRound(application.tenantId(), id, roundNo).orElseThrow(InstanceControlService::unavailable);
         if (round.status() != SubmissionRound.Status.IN_APPROVAL) return view(application, roundNo, State.ENDED, null, false);
         var instance = instance(round.processInstanceId());
+        boolean controllable = application.status() == ApplicationStatus.IN_APPROVAL && roundNo == application.roundNo()
+                && actors.actor().hasRole(SystemRole.ADMIN) && executionLocks.ancestry(application.tenantId(), id).isEmpty();
+        // 实例不存在与绑定不一致是两种事实：前者不会再推进，只能终止；后者需要先核对数据，不开放任何操作。
+        if (instance == null) return view(application, roundNo, State.UNAVAILABLE, null, controllable);
         if (!bound(application, round, instance)) return view(application, roundNo, State.UNAVAILABLE, null, false);
         Instant pausedAt = pauseTime(instance);
-        return view(application, roundNo, instance.isSuspended() ? State.PAUSED : State.RUNNING, pausedAt,
-                application.status() == ApplicationStatus.IN_APPROVAL && roundNo == application.roundNo() && actors.actor().hasRole(SystemRole.ADMIN)
-                        && executionLocks.ancestry(application.tenantId(), id).isEmpty());
+        return view(application, roundNo, instance.isSuspended() ? State.PAUSED : State.RUNNING, pausedAt, controllable);
     }
 
     /** 暂停保持业务在审及原占用，不创建审批意见，也不改写原生定时等待的到期时刻。 */
@@ -163,11 +165,12 @@ public class InstanceControlService {
         return view(binding.application(), roundNo, State.RUNNING, null, true);
     }
 
-    /** 终止运行或暂停中的原轮次，保留已有意见，并按实际财务状态释放或继续对账。 */
+    /** 终止运行或暂停中的原轮次；实例已不存在的历史申请只收尾业务状态。保留已有意见，并按实际财务状态释放或继续对账。 */
     @Transactional
     public View terminate(UUID id, int roundNo, Input input) {
         var actor = requireAdministrator();
-        var binding = lock(actor, id, roundNo);
+        var binding = lockRound(actor, id, roundNo);
+        if (binding.instance() != null) requireBound(binding);
         var application = binding.application();
         application.checkVersion(input.expectedVersion());
         completion.lock(application);
@@ -177,11 +180,7 @@ public class InstanceControlService {
         String reason = input.reason().strip();
         Instant completedAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         application.terminateApproval(input.expectedVersion());
-        // 引擎删除原因会传入后代历史，因此只包含来源编号；具名自由文本仅保存在根轮次和根审计。
-        runtime.deleteProcessInstance(plan.instanceToStop(instanceId), "Approval terminated through root application " + id);
-        var history = engine.getHistoryService().createHistoricProcessInstanceQuery().processInstanceId(instanceId).singleResult();
-        if (runtime.createProcessInstanceQuery().processInstanceId(instanceId).count() != 0
-                || history == null || history.getEndTime() == null || history.getDeleteReason() == null) throw unavailable();
+        if (binding.instance() != null) stopInstance(plan.instanceToStop(instanceId), instanceId, id);
         applications.update(application, input.expectedVersion());
         rounds.complete(application.tenantId(), id, roundNo, instanceId, SubmissionRound.Status.CANCELLED, reason, actor.userId(), completedAt);
         audit.record(new ApplicationAuditPort.ApplicationOperation(application.tenantId(), application.businessNo(), id, application.version(), roundNo,
@@ -192,6 +191,14 @@ public class InstanceControlService {
         procurement.releaseStopped(application, actor.userId(), completedAt);
         notifications.instanceTerminated(application, actor.userId(), audience);
         return view(application, roundNo, State.ENDED, null, false);
+    }
+
+    private void stopInstance(String stoppedId, String instanceId, UUID rootId) {
+        // 引擎删除原因会传入后代历史，因此只包含来源编号；具名自由文本仅保存在根轮次和根审计。
+        runtime.deleteProcessInstance(stoppedId, "Approval terminated through root application " + rootId);
+        var history = engine.getHistoryService().createHistoricProcessInstanceQuery().processInstanceId(instanceId).singleResult();
+        if (runtime.createProcessInstanceQuery().processInstanceId(instanceId).count() != 0
+                || history == null || history.getEndTime() == null || history.getDeleteReason() == null) throw unavailable();
     }
 
     private List<Binding> family(Binding root) {
@@ -244,13 +251,22 @@ public class InstanceControlService {
     }
 
     private Binding lock(Actor actor, UUID id, int roundNo) {
+        var binding = lockRound(actor, id, roundNo);
+        requireBound(binding);
+        return binding;
+    }
+    private void requireBound(Binding binding) {
+        if (!bound(binding.application(), binding.round(), binding.instance())) throw unavailable();
+    }
+    /** 实例可能已经不存在，由调用方决定能否继续；申请锁保证此时没有未提交的推进。 */
+    private Binding lockRound(Actor actor, UUID id, int roundNo) {
         var initial = applications.findById(actor.tenantId(), id).orElseThrow(InstanceControlService::unavailable);
         executionLocks.requireRoot(initial);
         var application = executionLocks.lock(initial);
         var round = rounds.findByRound(actor.tenantId(), id, roundNo).orElseThrow(InstanceControlService::unavailable);
         var instance = instance(round.processInstanceId());
         if (application.status() != ApplicationStatus.IN_APPROVAL || application.roundNo() != roundNo
-                || round.status() != SubmissionRound.Status.IN_APPROVAL || !bound(application, round, instance)) throw unavailable();
+                || round.status() != SubmissionRound.Status.IN_APPROVAL) throw unavailable();
         return new Binding(application, round, instance);
     }
     private ProcessInstance instance(String id) { return runtime.createProcessInstanceQuery().processInstanceId(id).includeProcessVariables().singleResult(); }
@@ -270,7 +286,9 @@ public class InstanceControlService {
     private View view(Application application, int round, State state, Instant pausedAt, boolean administrator) {
         return new View(application.id(), round, application.version(), state, pausedAt,
                 administrator && state == State.RUNNING, administrator && state == State.PAUSED && pausedAt != null,
-                administrator && (state == State.RUNNING || state == State.PAUSED));
+                administrator && state != State.ENDED,
+                state == State.RUNNING && application.status() == ApplicationStatus.IN_APPROVAL && round == application.roundNo()
+                        && actors.actor().hasRole(SystemRole.ADMIN));
     }
     private String save(Binding binding, UUID rootId, Actor actor, Input input, ApplicationAuditPort.Action action, long previousVersion) {
         var application = binding.application(); applications.update(application, previousVersion);
@@ -295,7 +313,8 @@ public class InstanceControlService {
     /** @author owlzhangfq@gmail.com */
     public enum State { RUNNING, PAUSED, ENDED, UNAVAILABLE }
     /** @author owlzhangfq@gmail.com */
-    public record View(UUID applicationId, int roundNo, long applicationVersion, State state, Instant pausedAt, boolean canPause, boolean canResume, boolean canTerminate) { }
+    public record View(UUID applicationId, int roundNo, long applicationVersion, State state, Instant pausedAt, boolean canPause, boolean canResume, boolean canTerminate,
+                       boolean canReassign) { }
     /** @author owlzhangfq@gmail.com */
     public record Input(@NotNull @Positive Long expectedVersion, @NotBlank @Size(max = 2000) String reason) {
         /** 禁止客户端传入计时、审批人或跳转位置。 */

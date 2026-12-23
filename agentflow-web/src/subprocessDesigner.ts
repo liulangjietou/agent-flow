@@ -40,7 +40,7 @@ export function subprocessInputIssue(source: FormField | undefined, target: Form
   if (source.type !== target.type) return '父子字段类型不同'
   const visibility = ownValue(source.nodeAccess ?? {}, nodeId) ?? (source.sensitive ? 'MASKED' : 'READ_ONLY')
   if (visibility !== 'READ_ONLY') return '调用节点须具有此字段的只读权限'
-  if ((source.sensitive || Object.values(source.nodeAccess ?? {}).some(value => value !== 'READ_ONLY')) && !target.sensitive) return '子字段须保留敏感标记'
+  if ((source.sensitive || Object.values(source.nodeAccess ?? {}).some(value => value === 'MASKED' || value === 'HIDDEN')) && !target.sensitive) return '子字段须保留敏感标记'
   if (source.type === 'TABLE') {
     for (const column of target.columns ?? []) {
       const from = source.columns?.find(field => field.key === column.key)

@@ -168,7 +168,20 @@ public class LocalDocumentStore implements DocumentStoragePort {
         return Optional.of(read(file));
     }
 
-    /** 只清理本次未发布的临时文件，已发布内容没有删除入口。 */
+    /** 仅供删除从未提交的草稿；提交过的内容属于审批事实，不调用此入口。清理失败不影响已完成的删除。 */
+    @Override
+    public void remove(Content file) {
+        if (s3Client != null) {
+            s3Client.deleteObject(file);
+            return;
+        }
+        try { Files.deleteIfExists(path(file)); }
+        catch (IOException failure) {
+            log.error("Document removal failed, errorCode={}, fileId={}", "FILE_REMOVAL_FAILED", file.id(), failure);
+        }
+    }
+
+    /** 只清理本次未发布的临时文件。 */
     @Override
     public void discard(Path staged) {
         if (staged == null) return;

@@ -6,7 +6,6 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -25,20 +24,16 @@ public class ApplicationController {
     private final ApprovalApplicationFacade facade;
     private final IdempotencyExecutor idempotency;
     private final ApplicationFieldViews fields;
+    private final ApplicationDraftService drafts;
     private final ApplicationUrgeService urges;
 
-    /** 兼容既有测试构造。 */
-    public ApplicationController(ApprovalApplicationFacade facade, IdempotencyExecutor idempotency, ApplicationFieldViews fields) {
-        this(facade, idempotency, fields, null);
-    }
-
     /** 创建控制器。 */
-    @Autowired
-    public ApplicationController(ApprovalApplicationFacade facade, IdempotencyExecutor idempotency,
-                                 ApplicationFieldViews fields, ApplicationUrgeService urges) {
+    public ApplicationController(ApprovalApplicationFacade facade, IdempotencyExecutor idempotency, ApplicationFieldViews fields,
+                                 ApplicationDraftService drafts, ApplicationUrgeService urges) {
         this.facade = facade;
         this.idempotency = idempotency;
         this.fields = fields;
+        this.drafts = drafts;
         this.urges = urges;
     }
 
@@ -106,19 +101,29 @@ public class ApplicationController {
                 () -> ApplicationResponse.from(facade.cancel(id, request.expectedVersion(), request.comment())));
     }
 
-    /** 申请人对审批中的申请发起催办提醒，受冷却期约束。 */
+    /** 删除从未提交的草稿；提交过的申请只能作废。 */
+    @PostMapping("/{id}/delete")
+    public ResponseEntity<String> delete(@PathVariable UUID id, @Valid @RequestBody DeleteDraftRequest request, HttpServletRequest httpRequest) {
+        return idempotency.execute(httpRequest, HttpStatus.OK, () -> drafts.delete(id, request.expectedVersion()));
+    }
+
+    /** 申请人提醒当前处理人，不改变申请版本和任务。 */
     @PostMapping("/{id}/urge")
-    public ResponseEntity<String> urge(@PathVariable UUID id, @Valid @RequestBody UrgeApplicationRequest request,
-                                       HttpServletRequest httpRequest) {
-        return idempotency.execute(httpRequest, HttpStatus.OK,
-                () -> urges.urge(id, request.expectedVersion(), request.note()));
+    public ResponseEntity<String> urge(@PathVariable UUID id, @Valid @RequestBody UrgeRequest request, HttpServletRequest httpRequest) {
+        return idempotency.execute(httpRequest, HttpStatus.OK, () -> urges.urge(id, request.comment()));
     }
 
     /**
-     * 催办请求；版本号必填，附言可选且受长度限制。
+     * 删除前核对页面看到的草稿版本，避免删掉刚保存的新内容。
      * @author owlzhangfq@gmail.com
      */
-    public record UrgeApplicationRequest(@NotNull Long expectedVersion, @Size(max = 500) String note) { }
+    public record DeleteDraftRequest(@NotNull Long expectedVersion) { }
+
+    /**
+     * 催办留言选填，随提醒展示给处理人。
+     * @author owlzhangfq@gmail.com
+     */
+    public record UrgeRequest(@Size(max = 200) String comment) { }
 
     /**
      * 作废说明选填，版本必填；不能携带待保存的表单内容或其他租户。
@@ -136,8 +141,8 @@ public class ApplicationController {
      * 创建申请请求。
      * @author owlzhangfq@gmail.com
      */
-    public record CreateApplicationRequest(@NotBlank String businessNo, @NotBlank String processKey,
-                                           @NotNull Long definitionVersion, @NotBlank String title,
+    public record CreateApplicationRequest(@NotBlank @Size(max = 128) String businessNo, @NotBlank @Size(max = 128) String processKey,
+                                           @NotNull Long definitionVersion, @NotBlank @Size(max = 256) String title,
                                            Map<String, Object> payload) { }
     /**
      * 提交申请请求。

@@ -2,14 +2,11 @@ package io.agentflow.approval.model;
 
 import io.agentflow.common.ErrorCode;
 import io.agentflow.common.DomainException;
-import io.agentflow.form.FieldVisibility;
 import io.agentflow.form.FormSchema;
 import io.agentflow.notification.NotificationTexts;
 
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -59,7 +56,7 @@ public final class Application {
     public static Application draft(UUID id, String tenantId, String businessNo, String processKey,
                                     long definitionVersion, String createdBy, String title, Map<String, Object> payload,
                                     FormSchema formSchema, String runtimeDefinitionId, NotificationTexts notificationTexts) {
-        if (formSchema != null) formSchema.validateDraft(payload);
+        if (formSchema != null) payload = formSchema.validateDraft(payload);
         return new Application(id, tenantId, businessNo, processKey, definitionVersion, createdBy,
                 title, payload, ApplicationStatus.DRAFT, 1, 1, formSchema, runtimeDefinitionId, notificationTexts);
     }
@@ -69,7 +66,7 @@ public final class Application {
                                             long definitionVersion, String createdBy, String title, Map<String, Object> payload,
                                             FormSchema formSchema, String runtimeDefinitionId, NotificationTexts notificationTexts,
                                             BusinessReference businessReference) {
-        if (formSchema != null) formSchema.validateDraft(payload);
+        if (formSchema != null) payload = formSchema.validateDraft(payload);
         return new Application(id, tenantId, businessNo, processKey, definitionVersion, createdBy, title, payload,
                 ApplicationStatus.DRAFT, 1, 1, formSchema, runtimeDefinitionId, notificationTexts, Objects.requireNonNull(businessReference));
     }
@@ -156,7 +153,7 @@ public final class Application {
     public void submit(long expectedVersion) {
         checkVersion(expectedVersion);
         int submittingRound = nextSubmissionRound();
-        if (formSchema != null) formSchema.validateSubmission(payload);
+        if (formSchema != null) payload = copyPayload(formSchema.validateSubmission(payload));
         roundNo = submittingRound;
         status = ApplicationStatus.IN_APPROVAL;
         version++;
@@ -166,7 +163,7 @@ public final class Application {
     public void revise(long expectedVersion, String title, Map<String, Object> payload) {
         requireEditable(expectedVersion);
         String revisedTitle = require(title, "title");
-        if (formSchema != null) formSchema.validateDraft(payload);
+        if (formSchema != null) payload = formSchema.validateDraft(payload);
         Map<String, Object> revisedPayload = copyPayload(payload);
         this.title = revisedTitle;
         this.payload = revisedPayload;
@@ -179,36 +176,21 @@ public final class Application {
         if (businessReference == null || !businessReference.equals(reference)) {
             throw new DomainException(ErrorCode.USE_BUSINESS_ENDPOINT, "A matching structured business reference is required");
         }
-        if (formSchema != null) formSchema.validateSubmission(payload);
+        if (formSchema != null) payload = formSchema.validateSubmission(payload);
         this.payload = copyPayload(payload); version++;
     }
 
-    /** 审批节点仅可回填当前节点声明为 EDITABLE 的普通表单字段，合并后仍执行完整提交校验。 */
-    public void updateTaskEditableFields(long expectedVersion, String nodeId, Map<String, Object> updates) {
+    /**
+     * 当前节点的办理人填写已授权字段；申请继续审批，原提交轮次不变。
+     * 结构化业务单据的内容由业务实体维护，不能从表单入口修改。
+     */
+    public void fillTaskFields(long expectedVersion, String nodeId, Map<String, Object> changes) {
         checkVersion(expectedVersion);
         requireInApproval();
-        if (businessReference != null) {
-            throw new DomainException(ErrorCode.USE_BUSINESS_ENDPOINT, "Structured business applications do not allow generic approval field edits");
+        if (businessReference != null || formSchema == null) {
+            throw new DomainException(ErrorCode.TASK_FIELD_NOT_EDITABLE, "This application has no fields that can be filled during approval");
         }
-        if (formSchema == null) {
-            throw new DomainException(ErrorCode.DOMAIN_RULE_VIOLATION, "Application has no form schema for editable approval fields");
-        }
-        if (org.apache.commons.lang3.StringUtils.isBlank(nodeId) || updates == null || updates.isEmpty()) {
-            throw new DomainException(ErrorCode.INVALID_REQUEST, "At least one editable field update is required");
-        }
-        Map<String, FormSchema.Field> declared = new LinkedHashMap<>();
-        formSchema.fields().forEach(field -> declared.put(field.key(), field));
-        Set<String> activeNode = Set.of(nodeId.trim());
-        for (String key : updates.keySet()) {
-            FormSchema.Field field = declared.get(key);
-            if (field == null || field.visibility(activeNode) != FieldVisibility.EDITABLE) {
-                throw new DomainException(ErrorCode.TASK_FIELD_NOT_EDITABLE, "Field is not editable at the current approval node: " + key);
-            }
-        }
-        Map<String, Object> merged = new LinkedHashMap<>(this.payload);
-        merged.putAll(updates);
-        formSchema.validateSubmission(merged);
-        this.payload = copyPayload(merged);
+        payload = copyPayload(formSchema.fillAtNode(nodeId, payload, changes));
         version++;
     }
 
@@ -298,6 +280,14 @@ public final class Application {
         }
         status = ApplicationStatus.CANCELLED;
         version++;
+    }
+
+    /** 只有从未提交的草稿可以删除；提交过的申请保留审批事实，改用作废。 */
+    public void requireDeletable(long expectedVersion) {
+        checkVersion(expectedVersion);
+        if (status != ApplicationStatus.DRAFT) {
+            throw new DomainException(ErrorCode.DOMAIN_RULE_VIOLATION, "Only a draft that was never submitted can be deleted");
+        }
     }
 
     /** 父调用停止时取消尚未决定的子申请；已经形成的结论不可被连带操作覆盖。 */
