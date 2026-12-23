@@ -130,6 +130,17 @@ class ExpenseRiskExecutionTest {
         error("AGENT_INPUT_CHANGED", () -> queue(options)); assertThat(runCount()).isZero(); verify(authentication, never()).capture(any(), any(), any());
     }
 
+    @Test void previewAndLeaseFollowThePurposeTarget() throws Exception {
+        try (var targets = new SeparateModelTargets(configuration, ExpenseRiskRun.PROMPT_VERSION)) {
+            var options = service.input(PRIMARY, TASK, selection);
+            assertThat(options.destination()).isEqualTo(targets.purposeDestination());
+            assertThat(options.providerId()).isEqualTo(SeparateModelTargets.PURPOSE_PROVIDER);
+            var receipt = queue(options); assertThat(service.claim(TENANT, receipt.id(), Instant.now())).isNotNull();
+            var state = loaded(receipt).state();
+            assertThat(state.leaseUntil()).isEqualTo(state.startedAt().plusSeconds(150));
+        }
+    }
+
     @Test void previewCannotBeBorrowedByAnotherActorOrTask() {
         var options = service.input(PRIMARY, TASK, selection); actors.set(new Actor(TENANT, "second-reviewer", Set.of("APPROVER")));
         error("AGENT_INPUT_CHANGED", () -> queue(options)); actors.set(REQUESTER);

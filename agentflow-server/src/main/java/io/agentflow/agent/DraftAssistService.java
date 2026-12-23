@@ -25,6 +25,7 @@ import java.util.UUID;
  */
 @Service
 public class DraftAssistService {
+    private static final long LEASE_GRACE_SECONDS = 30;
     private final ApprovalApplicationFacade applications;
     private final ApplicationRepository applicationRepository;
     private final SubprocessExecutionLocks locks;
@@ -59,12 +60,12 @@ public class DraftAssistService {
     public InputOptions input(UUID applicationId) {
         var application = applications.requireApplicant(applicationId); application.requireEditable(application.version());
         var schema = inputs.schema(application);
-        String unavailable = null;
-        try { configuration.requireAvailable(); } catch (DomainException failure) { unavailable = failure.code(); }
-        return new InputOptions(application.version(), unavailable == null, unavailable,
-                unavailable == null ? configuration.getProviderId() : null, unavailable == null ? configuration.modelFor(DraftAssistRun.PROMPT_VERSION) : null,
-                unavailable == null ? configuration.uri().getAuthority() : null,
-                unavailable == null ? configuration.targetDigest(DraftAssistRun.PROMPT_VERSION) : null, schema, inputs.available(application));
+        String unavailable = null; AssistConfiguration.Target target = null;
+        try { configuration.requireAvailable(); target = configuration.target(DraftAssistRun.PROMPT_VERSION); }
+        catch (DomainException failure) { unavailable = failure.code(); }
+        return new InputOptions(application.version(), target != null, unavailable,
+                target == null ? null : target.providerId(), target == null ? null : target.model(),
+                target == null ? null : target.destination(), target == null ? null : target.digest(), schema, inputs.available(application));
     }
 
     /** 本人分页查看独立历史建议；管理员角色不替代申请人资格。 */
@@ -164,7 +165,7 @@ public class DraftAssistService {
             fail(run, AssistRun.Failure.INPUT_UNAVAILABLE, now);
             return null;
         }
-        runs.lease(tenant, id, now.plusSeconds(configuration.getTimeoutSeconds() + 30L));
+        runs.lease(tenant, id, now.plusSeconds(configuration.timeoutSecondsFor(DraftAssistRun.PROMPT_VERSION) + LEASE_GRACE_SECONDS));
         return run.context();
     }
 

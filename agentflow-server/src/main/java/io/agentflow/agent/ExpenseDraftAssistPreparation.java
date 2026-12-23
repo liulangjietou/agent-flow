@@ -53,8 +53,7 @@ public class ExpenseDraftAssistPreparation {
 
     private Prepared prepare(ExpenseDraftAssistService.Snapshot snapshot, Request request, Instant originalExpiry) {
         String tenant = snapshot.report().tenantId(), employee = snapshot.report().employeeId();
-        model.requireAvailable(); String modelTarget = model.targetDigest(ExpenseDraftAssistRun.PROMPT_VERSION);
-        String provider = model.getProviderId(), modelName = model.modelFor(ExpenseDraftAssistRun.PROMPT_VERSION), destination = model.uri().getAuthority();
+        model.requireAvailable(); var target = model.target(ExpenseDraftAssistRun.PROMPT_VERSION); String modelTarget = target.digest();
         String financeTarget = destination(tenant); var catalog = catalogs.catalog(tenant, employee).requireValue();
         Instant now = Instant.now(); Instant expiry = originalExpiry == null ? catalog.validUntil() : originalExpiry;
         if (!expiry.isAfter(now) || expiry.isAfter(catalog.validUntil()) || !financeTarget.equals(destination(tenant))) throw changed();
@@ -64,7 +63,7 @@ public class ExpenseDraftAssistPreparation {
         var frozen = new ExpenseDraftAssistInput(value.reportId(), value.applicationId(), value.applicationVersion(), value.financialVersion(),
                 value.legalEntityId(), value.reportType(), value.catalogVersion(), expiry, value.financeTargetDigest(), value.itinerary(), value.options(), value.sources());
         String consent = AssistConfiguration.digest(json.write(new Consent(tenant, employee, frozen, modelTarget)));
-        return new Prepared(tenant, employee, frozen, modelTarget, consent, provider, modelName, destination);
+        return new Prepared(tenant, employee, frozen, modelTarget, consent, target.providerId(), target.model(), target.destination());
     }
     private String destination(String tenant) {
         return finance.destination(tenant).orElseThrow(() -> new DomainException(ErrorCode.FINANCE_GATEWAY_UNAVAILABLE, "NOT_CONFIGURED")).digest(tenant);

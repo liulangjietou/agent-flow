@@ -62,19 +62,16 @@ final class OpenAiTextClient {
         catch (io.agentflow.common.DomainException unavailable) {
             throw new AssistModelPort.ModelFailure(AssistRun.Failure.MODEL_UNAVAILABLE);
         }
-        var endpoint = configuration.uriFor(promptVersion);
-        String provider = configuration.providerFor(promptVersion);
-        String model = configuration.modelFor(promptVersion);
-        String apiKey = configuration.apiKeyFor(promptVersion);
-        int timeout = configuration.timeoutSecondsFor(promptVersion);
-        if (!configuration.targetDigest(promptVersion).equals(expectedTarget)) {
+        var target = configuration.target(promptVersion);
+        if (!target.digest().equals(expectedTarget)) {
             throw new AssistModelPort.ModelFailure(AssistRun.Failure.MODEL_UNAVAILABLE);
         }
+        String apiKey = configuration.apiKeyFor(promptVersion);
         var payload = new java.util.LinkedHashMap<String, Object>();
-        payload.put("model", model);
+        payload.put("model", target.model());
         payload.put("stream", false);
         if (configuration.isIncludeStoreParam()) payload.put("store", false);
-        payload.put("max_completion_tokens", configuration.maxCompletionTokensFor(promptVersion));
+        payload.put("max_completion_tokens", target.maxCompletionTokens());
         if (configuration.isStructuredOutputsEnabled() && jsonSchema != null) {
             payload.put("response_format", Map.of("type", "json_schema", "json_schema", Map.of(
                     "name", AssistConfiguration.purposeKey(promptVersion).replace('-', '_'),
@@ -86,11 +83,11 @@ final class OpenAiTextClient {
         payload.put("messages", List.of(Map.of("role", "system", "content", instruction), Map.of("role", "user", "content", content)));
         String body = json.write(payload);
         long started = System.nanoTime();
-        long deadline = started + TimeUnit.SECONDS.toNanos(timeout);
+        long deadline = started + TimeUnit.SECONDS.toNanos(target.timeoutSeconds());
         try {
             HttpResponse<byte[]> response = null;
             for (int attempt = 1; attempt <= MAX_RATE_LIMIT_ATTEMPTS; attempt++) {
-                response = send(endpoint, apiKey, body, deadline);
+                response = send(target.endpoint(), apiKey, body, deadline);
                 if (response.statusCode() != RATE_LIMITED) break;
                 // 429 表示请求未被处理，重试不会造成重复执行；等待时长受本次总超时约束，等不起就直接失败。
                 long wait = retryAfterNanos(response);
@@ -100,7 +97,7 @@ final class OpenAiTextClient {
                 TimeUnit.NANOSECONDS.sleep(wait);
             }
             if (response.statusCode() != 200) throw new AssistModelPort.ModelFailure(AssistRun.Failure.MODEL_UNAVAILABLE);
-            var reply = parse(provider, promptVersion, new String(response.body(), StandardCharsets.UTF_8));
+            var reply = parse(target.providerId(), promptVersion, new String(response.body(), StandardCharsets.UTF_8));
             var usage = reply.usage();
             LOG.info("Agent model response received, errorCode={}, promptVersion={}, elapsedMs={}, usageStatus={}, inputTokens={}, outputTokens={}, totalTokens={}",
                     "NONE", promptVersion, elapsed(started), usage.status(), usage.inputTokens(), usage.outputTokens(), usage.totalTokens());
