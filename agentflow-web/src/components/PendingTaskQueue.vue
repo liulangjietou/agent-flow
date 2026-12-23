@@ -2,10 +2,11 @@
 import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { api, type PendingTaskItem, type PendingTaskQuery } from '../api'
 import { PendingTaskQueueQuery } from '../pendingTaskQueue'
+import type { LeaveTask } from '../taskLeave'
 import DefinitionPicker from './DefinitionPicker.vue'
 import PendingTaskCard from './PendingTaskCard.vue'
 import TaskBatchPanel from './TaskBatchPanel.vue'
-const props = defineProps<{ view: 'list' | 'board'; scopeKey: string; refreshVersion: number; locked: boolean; selectedId?: string }>()
+const props = defineProps<{ view: 'list' | 'board'; scopeKey: string; refreshVersion: number; locked: boolean; selectedId?: string; beforeLeave?: LeaveTask }>()
 const emit = defineEmits<{ select: [item: PendingTaskItem]; clearSelection: []; changed: []; 'update:view': [view: 'list' | 'board'] }>()
 const query = reactive(new PendingTaskQueueQuery(api.taskPage))
 const filters = reactive({ q: '', processKey: '', applicant: '', organization: '', assignment: 'all', deadline: 'all', risk: 'all', minAmount: '', maxAmount: '' })
@@ -28,15 +29,23 @@ defineExpose({ focusTask })
 const filterDirty = ref(false)
 watch(filters, () => { filterDirty.value = true }, { flush: 'sync' })
 function refresh() { void query.load(props.scopeKey, applied.value) }
+/** 会关闭当前详情的动作先经过工作台确认，取消时筛选和清单都保持原样。 */
+function leave(confirmLabel: string, operation: () => void) { if (props.beforeLeave) void props.beforeLeave(confirmLabel, operation); else operation() }
 /** 打开批量清单前关闭旧任务详情，办理完成后刷新实际工作台。 */
-function openBatch() { if (!props.locked && !query.loading && query.items.length) { emit('clearSelection'); batchOpen.value = true } }
-function search() {
+function openBatch() {
+  if (props.locked || query.loading || !query.items.length) return
+  leave('放弃填写并打开批量清单', () => { emit('clearSelection'); batchOpen.value = true })
+}
+function search() { leave('放弃填写并查询', applyFilters) }
+function applyFilters() {
   applied.value = { ...filters, q: filters.q.trim(), applicant: filters.applicant.trim(), organization: filters.organization.trim(), assignment: filters.assignment as PendingTaskQuery['assignment'], deadline: filters.deadline as PendingTaskQuery['deadline'], risk: filters.risk as PendingTaskQuery['risk'] }
   filterDirty.value = false; emit('clearSelection'); refresh()
 }
 function reset() {
-  Object.assign(filters, { q: '', processKey: '', applicant: '', organization: '', assignment: 'all', deadline: 'all', risk: 'all', minAmount: '', maxAmount: '' })
-  search()
+  leave('放弃填写并清空筛选', () => {
+    Object.assign(filters, { q: '', processKey: '', applicant: '', organization: '', assignment: 'all', deadline: 'all', risk: 'all', minAmount: '', maxAmount: '' })
+    applyFilters()
+  })
 }
 watch([() => props.scopeKey, () => props.refreshVersion], refresh, { immediate: true, flush: 'sync' })
 onUnmounted(() => query.clear())

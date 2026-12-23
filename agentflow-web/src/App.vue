@@ -131,6 +131,7 @@ import { cloneSchema, defaultFormSchema, validatePayload, type FieldErrors, type
 import { createSessionKeeper } from './sessionRefresh'
 import { api, bindAuthenticationActor, writeRequests, type AuthOptions, type Actor, type ApiError, type Application, type Definition, type Graph, type GraphEdge, type Task, type TaskActionInput, type TemplateCopyInput, type SimulationResult, type ComparisonChange, type InboxMessage, type FinancialNotificationTarget, type VoucherNotificationTarget, type BudgetNotificationTarget, type ReversalNotificationTarget, type DisbursementReturnNotificationTarget, type RepaymentReviewNotificationTarget, type ExpensePartialAdjustmentNotificationTarget, type ExpenseAdjustmentNotificationTarget, type SupplierPayableNotificationTarget, type BudgetAdjustmentNotificationTarget, type RepaymentNotificationTarget, type ExpenseReturnNotificationTarget, type SupplierReturnNotificationTarget, type SupplierAdjustmentNotificationTarget, type SupplierSettlementNotificationTarget, type ExpenseSettlementNotificationTarget, type ReversalCheckNotificationTarget } from './api'
 import type { PendingWrite } from './pendingWrites.js'
+import { createTaskLeave } from './taskLeave'
 import { rememberDraftRun, type DraftAssistReceipt } from './draftAssist'
 import { acknowledgeExplanation, type ExpenseCorrectionReceipt, type ExplanationReceipt } from './precheckExplanation'
 import { acknowledgeRisk, type RiskReceipt } from './expenseRisk'
@@ -220,6 +221,7 @@ const expenseTaskBusy = ref(false)
 /** 本节点填写的内容尚未保存时不能办理，避免按旧内容作出决定。 */
 const taskFieldsDirty = ref(false), taskFieldErrors = ref<FieldErrors>({})
 watch(() => [actorScope.value, activeTask.value?.taskId, activeTask.value?.version], () => { taskFieldErrors.value = {} }, { flush: 'sync' })
+const taskFieldsPanel = ref<InstanceType<typeof TaskFields> | null>(null)
 const taskActionsPanel = ref<InstanceType<typeof TaskActions> | null>(null)
 watch(() => [actorScope.value, activeTask.value?.taskId, activeApplication.value?.id, activeApplication.value?.version], () => { expenseTaskBusy.value = false }, { flush: 'sync' })
 /** 只接收当前申请版本的费用操作状态，旧任务的取消或卸载不能解除新任务的锁。 */
@@ -566,7 +568,7 @@ async function login() {
 }
 function requestLogout() {
   if (busy.value || pendingWrites.value.some(operation => operation.sending)) return
-  if (!authOptions.value?.providerLogoutUrl) { void logout(); return }
+  if (!authOptions.value?.providerLogoutUrl) { void leaveTask('放弃填写并退出', () => logout()); return }
   logoutActorScope = actorScope.value
   logoutReturnFocus.value = document.activeElement as HTMLElement | null
   logoutOpen.value = true
@@ -575,7 +577,7 @@ async function chooseLogout(scope: 'local' | 'provider') {
   if (busy.value || logoutActorScope !== actorScope.value || pendingWrites.value.some(operation => operation.sending)) return
   logoutOpen.value = false
   await nextTick()
-  await logout(scope)
+  await leaveTask('放弃填写并退出', () => logout(scope))
 }
 async function logout(scope: 'local' | 'provider' = 'local') {
   await confirmReplaceDefinition('放弃修改并退出', async () => {
@@ -640,6 +642,38 @@ async function selectTask(item: { taskId: string }, initialTab: 'detail' | 'assi
   } finally { clearTimeout(timeout); if (taskDetailRequest === controller) detailLoading.value = false }
 }
 function clearTaskSelection() { taskDetailRequest?.abort(); taskDetailRequest = null; detailLoading.value = false; activeTask.value = null; activeApplication.value = null }
+/** 离开正在填写的待办前先确认；等待期间换账号或任务已变化时不执行原动作。 */
+const leaveTask = createTaskLeave({
+  confirmation, scope: () => actorScope.value, taskId: () => activeTask.value?.taskId, dirty: () => taskFieldsDirty.value,
+  busy: () => busy.value || expenseTaskBusy.value, alive: () => viewActive,
+  savable: () => !writesBlocked.value && !!taskFieldsPanel.value?.savable,
+  save: saveTaskFieldsBeforeLeaving,
+  beforeAsk: () => { confirmationReturnFocus.value = document.activeElement as HTMLElement | null },
+  onBusy: () => { notice.value = '正在处理上一项操作，请稍候再离开当前待办。' },
+  // 对话框关闭后会先把焦点还给触发按钮，未保存成功时再回到填写区域。
+  onSaveFailed: () => { setTimeout(() => taskFieldsPanel.value?.focus(), 0) }
+})
+async function saveTaskFieldsBeforeLeaving() {
+  const input = taskFieldsPanel.value?.prepare()
+  if (!input) { notice.value = '填写内容还不能保存，请按字段提示修正后再离开。'; return false }
+  return performFieldFilling(input, false)
+}
+/** 待办队列中的选择来自用户点击，未保存的填写需要先处理。 */
+function openTask(item: { taskId: string }) { return leaveTask('放弃填写并打开', () => selectTask(item)) }
+/** 主动切换页面的统一入口；浏览器前进后退由路由守卫处理。 */
+async function openPage(target: Page) { if (target !== page.value) await leaveTask('放弃填写并离开', () => { page.value = target }) }
+/** 其他操作完成后的自动跳转不能丢掉未保存的填写，此时留在当前待办。 */
+function followUpPage(target: Page) { if (!taskFieldsDirty.value) page.value = target }
+const stopRouteGuard = router.beforeEach(to => !loggedIn.value || !taskFieldsDirty.value || to.name === page.value
+  || leaveTask('放弃填写并离开', () => undefined))
+/** 任务已不归本人办理，立即关闭旧详情并刷新队列。 */
+function taskAccessLost() {
+  clearTaskSelection()
+  notice.value = '当前待办已变化或不再由你办理，未保存的填写已清除。'
+  void refreshWorkspace()
+}
+/** 重新读取会替换填写内容，先由用户确认。 */
+function refreshTask() { return leaveTask('放弃填写并刷新', expenseTaskChanged) }
 /** 助理入口只设置初始页签；读取完成不能覆盖期间主动选择的新页签。 */
 async function openTaskAssistant(item: { taskId: string }) {
   if (busy.value || writesBlocked.value) return
@@ -716,22 +750,25 @@ async function performMembershipChange(input: CountersignInput, view: Countersig
   if (changed && scope === actorScope.value) await selectTask(task)
 }
 /** 保存后任务仍由本人办理，重新读取详情以显示计算结果和新版本。 */
-async function performFieldFilling(input: TaskFieldsInput) {
+async function performFieldFilling(input: TaskFieldsInput, reopen = true) {
   const task = activeTask.value, scope = actorScope.value
-  if (!task || busy.value || writesBlocked.value || expenseTaskBusy.value || task.version !== input.expectedVersion) return
+  if (!task || busy.value || writesBlocked.value || expenseTaskBusy.value || task.version !== input.expectedVersion) return false
   busy.value = true; taskFieldErrors.value = {}
   let saved = false
   try {
     await api.fillTaskFields(task.taskId, input)
-    if (scope !== actorScope.value) return
+    if (scope !== actorScope.value) return false
     saved = true
     clearTaskSelection()
     await refreshWorkspace()
-    notice.value = '填写内容已保存，请继续办理当前任务。'
+    notice.value = reopen ? '填写内容已保存，请继续办理当前任务。' : '填写内容已保存，原任务仍需办理。'
   } catch (cause) {
-    if (scope === actorScope.value) { taskFieldErrors.value = (cause as ApiError).details?.fieldErrors ?? {}; notice.value = errorMessage(cause) }
+    if (scope !== actorScope.value) return false
+    if ([403, 404].includes((cause as ApiError).status)) taskAccessLost()
+    else { taskFieldErrors.value = (cause as ApiError).details?.fieldErrors ?? {}; notice.value = errorMessage(cause) }
   } finally { busy.value = false }
-  if (saved && scope === actorScope.value) await selectTask(task)
+  if (reopen && saved && scope === actorScope.value) await selectTask(task)
+  return saved
 }
 /** 办理后本人不再持有该任务，回到待办列表。 */
 async function performRouting(command: TaskRoutingCommand) {
@@ -1342,7 +1379,7 @@ async function openCreatedApplication() {
   if (!saved) return
   await confirmLeaveApplication('打开已保存草稿', () => {
     if (createdApplication.value?.id !== saved.id) return
-    newApplicationOpen.value = false; createdApplication.value = null; page.value = 'drafts'
+    newApplicationOpen.value = false; createdApplication.value = null; followUpPage('drafts')
     recordApplicationId.value = saved.id
   }, '将打开这张已保存的草稿继续修改；当前尚未提交的岗位选择不会保存，可在草稿中重新选择。')
 }
@@ -1406,7 +1443,7 @@ async function createAndSubmitApplication(submit = true) {
     }
     if (!submit) {
       const saved = createdApplication.value
-      newApplicationOpen.value = false; createdApplication.value = null; page.value = 'drafts'; templateRefresh.value++
+      newApplicationOpen.value = false; createdApplication.value = null; followUpPage('drafts'); templateRefresh.value++
       await refreshWorkspace()
       if (actorScope.value !== scope) return
       notice.value = `草稿 ${saved.businessNo} 已保存，可在我的草稿中继续填写。`
@@ -1415,7 +1452,7 @@ async function createAndSubmitApplication(submit = true) {
     }
     const submitted = await api.submitApplication(createdApplication.value.id, createdApplication.value.version, initiatorAppointmentId.value)
     if (actorScope.value !== scope || !newApplicationOpen.value) return
-    newApplicationOpen.value = false; createdApplication.value = null; page.value = 'started'; templateRefresh.value++
+    newApplicationOpen.value = false; createdApplication.value = null; followUpPage('started'); templateRefresh.value++
     await refreshWorkspace()
     if (actorScope.value === scope) notice.value = `申请 ${submitted.businessNo} 已提交，状态：${statusLabel(submitted.status)}`
   } catch (error) {
@@ -1664,7 +1701,7 @@ async function recoverOperation(id: string) {
 }
 function warnBeforeUnload(event: BeforeUnloadEvent) {
   if (providerNavigation) return
-  if (applicationFormDirty.value || writeRequests.hasUnconfirmed() || configurationDrafts.hasDrafts() || mappingDrafts.hasDrafts() || extractionDrafts.hasDrafts() || initializationDrafts.hasDrafts() || commentDrafts.hasDrafts() || calendarDrafts.hasDrafts() || organizationDrafts.hasDrafts() || organizationSyncDrafts.hasDrafts() || approvalProxyDrafts.hasDrafts() || expenseDrafts.hasDrafts() || planDrafts.hasDrafts() || advanceDrafts.hasDrafts() || procurementDrafts.hasDrafts() || budgetAdjustmentDrafts.hasDrafts() || invoiceUploads.hasPending() || (!readonlyDefinition.value && (dirty.value || publicationNote.value.trim()))) { event.preventDefault(); event.returnValue = '' }
+  if (taskFieldsDirty.value || applicationFormDirty.value || writeRequests.hasUnconfirmed() || configurationDrafts.hasDrafts() || mappingDrafts.hasDrafts() || extractionDrafts.hasDrafts() || initializationDrafts.hasDrafts() || commentDrafts.hasDrafts() || calendarDrafts.hasDrafts() || organizationDrafts.hasDrafts() || organizationSyncDrafts.hasDrafts() || approvalProxyDrafts.hasDrafts() || expenseDrafts.hasDrafts() || planDrafts.hasDrafts() || advanceDrafts.hasDrafts() || procurementDrafts.hasDrafts() || budgetAdjustmentDrafts.hasDrafts() || invoiceUploads.hasPending() || (!readonlyDefinition.value && (dirty.value || publicationNote.value.trim()))) { event.preventDefault(); event.returnValue = '' }
 }
 defaultGraph(); savedSnapshot.value = snapshot()
 /** 企业身份仅从服务端会话恢复，前端不读取或保存 OIDC 令牌。 */
@@ -1737,7 +1774,7 @@ onMounted(async () => {
   await loadAuthentication()
 })
 onBeforeUnmount(() => { clearValidation(true); taskCountRequest?.abort(); unreadCountRequest?.abort(); taskDetailRequest?.abort(); viewActive = false; autosave.dispose(); cancelCanvasInteraction(); confirmation.dispose() })
-onUnmounted(() => { sessionKeeper.stop(); workspaceEvents.disconnect(); unsubscribeEvents(); restoredDefinition.clear(); applicationSelection.clear(); unsubscribeWrites(); window.removeEventListener('beforeunload', warnBeforeUnload); window.removeEventListener('agentflow:authentication-required', authenticationRequired); document.removeEventListener('visibilitychange', handleVisibilityChange) })
+onUnmounted(() => { stopRouteGuard(); sessionKeeper.stop(); workspaceEvents.disconnect(); unsubscribeEvents(); restoredDefinition.clear(); applicationSelection.clear(); unsubscribeWrites(); window.removeEventListener('beforeunload', warnBeforeUnload); window.removeEventListener('agentflow:authentication-required', authenticationRequired); document.removeEventListener('visibilitychange', handleVisibilityChange) })
 </script>
 
 <template>
@@ -1748,7 +1785,7 @@ onUnmounted(() => { sessionKeeper.stop(); workspaceEvents.disconnect(); unsubscr
       <main id="workspace-content" ref="workspace" class="main" tabindex="-1">
         <header class="workspace-header">
           <div class="header-location">
-            <WorkspaceNavigation v-model:page="page" :tenant-id="tenantId" :username="username" :can-inspect="canInspectSystem" :can-manage="canManageDefinitions" :can-cashier="canCashier" :can-configure-finance="canConfigureFinance" :can-read-financial-reports="canReadFinancialReports" :task-count="taskCount" :unread-count="unreadCount" :server-available="serverAvailable" :logout-disabled="busy || pendingWrites.some(operation => operation.sending)" @logout="requestLogout" />
+            <WorkspaceNavigation :page="page" @update:page="openPage" :tenant-id="tenantId" :username="username" :can-inspect="canInspectSystem" :can-manage="canManageDefinitions" :can-cashier="canCashier" :can-configure-finance="canConfigureFinance" :can-read-financial-reports="canReadFinancialReports" :task-count="taskCount" :unread-count="unreadCount" :server-available="serverAvailable" :logout-disabled="busy || pendingWrites.some(operation => operation.sending)" @logout="requestLogout" />
             <div class="crumb" aria-label="当前位置"><span class="crumb-space">工作空间</span><strong aria-hidden="true">/</strong><span class="crumb-current">{{ workspacePageLabel(page) }}</span></div>
           </div>
           <div class="header-actions">
@@ -1763,7 +1800,7 @@ onUnmounted(() => { sessionKeeper.stop(); workspaceEvents.disconnect(); unsubscr
           <div class="page-heading"><div><p class="eyebrow">{{ today }}</p><h2>待我审批</h2><p class="subhead">当前有 <strong>{{ taskCount ?? '—' }}</strong> 项可处理的审批任务。</p></div><button class="primary" @click="openApplicationForm"><WorkspaceIcon name="plus" />发起申请</button></div>
 
           <div class="work-grid" :class="{ 'board-work-grid': taskQueueView === 'board' }">
-            <PendingTaskQueue ref="taskQueuePanel" v-model:view="taskQueueView" :scope-key="actorScope" :refresh-version="taskRefresh" :locked="busy || writesBlocked" :selected-id="activeTask?.taskId" @select="selectTask" @clear-selection="clearTaskSelection" @changed="refreshWorkspace" />
+            <PendingTaskQueue ref="taskQueuePanel" v-model:view="taskQueueView" :scope-key="actorScope" :refresh-version="taskRefresh" :locked="busy || writesBlocked" :selected-id="activeTask?.taskId" :before-leave="leaveTask" @select="openTask" @clear-selection="clearTaskSelection" @changed="refreshWorkspace" />
             <div ref="taskDetailPanel" class="detail panel" tabindex="-1" aria-label="当前待办详情">
               <div v-if="taskQueueView === 'board'" class="board-return"><button type="button" class="quiet" @click="taskQueuePanel?.focusTask(activeTask?.taskId)">↑ 返回待办看板</button></div>
               <div v-if="activeTask" class="detail-body">
@@ -1771,7 +1808,7 @@ onUnmounted(() => { sessionKeeper.stop(); workspaceEvents.disconnect(); unsubscr
                 <WorkspaceTabs :id-base="`task-${activeTask.taskId}`" label="待办详情" variant="task" :disabled="expenseTaskBusy || taskFieldsDirty" :model-value="taskTab" :tabs="[{ key: 'detail', label: '申请详情' }, { key: 'compare', label: '内容对比' }, { key: 'timeline', label: '时间线' }, { key: 'audit', label: '审计记录' }, { key: 'comments', label: '协作评论' }, { key: 'assist', label: 'Agent 摘要' }]" @update:model-value="taskTab = $event as typeof taskTab">
                 <div v-if="taskTab === 'detail'" class="detail-content">
                   <p v-if="detailError" class="inline-error">{{ detailError }}</p>
-                  <template v-else-if="activeApplication"><div class="facts"><div><small>申请人</small><strong>{{ activeApplication.createdBy }}</strong></div><div><small>流程版本</small><strong>{{ activeApplication.processKey }} / v{{ activeApplication.definitionVersion }}</strong></div><div><small>当前任务</small><strong>{{ activeTask.taskName }}</strong></div><div><small>审批轮次</small><strong>第 {{ activeApplication.roundNo }} 轮</strong></div></div><ExpenseDetail v-if="activeApplication.businessReference?.type === 'EXPENSE'" :key="actorScope + ':' + activeTask.taskId + ':' + activeApplication.id + ':' + activeApplication.version" @task-activity="expenseTaskActivity" @return-missing="prepareExpenseReturn" :report-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :task-id="activeTask.taskId" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></ExpenseDetail><ExpensePlanDetail v-else-if="activeApplication.businessReference?.type === 'EXPENSE_PLAN'" :plan-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></ExpensePlanDetail><AdvanceRequestDetail v-else-if="activeApplication.businessReference?.type === 'ADVANCE_REQUEST'" :request-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></AdvanceRequestDetail><ProcurementPaymentDetail v-else-if="activeApplication.businessReference?.type === 'PROCUREMENT_PAYMENT'" :request-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></ProcurementPaymentDetail><BudgetAdjustmentDetail v-else-if="activeApplication.businessReference?.type === 'BUDGET_ADJUSTMENT'" :request-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></BudgetAdjustmentDetail><FormFields v-else :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /><template v-if="!activeApplication.businessReference && activeApplication.formSchema"><TaskFields v-if="hasEditableFields(activeApplication.formSchema) && activeTask.canActDirectly !== false" :key="actorScope + activeTask.taskId" :task="activeTask" :scope-key="actorScope" :locked="busy || writesBlocked" :server-errors="taskFieldErrors" @save="performFieldFilling" @dirty="taskFieldsDirty = $event" @refresh="expenseTaskChanged" /><FieldChanges :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" /></template></template>
+                  <template v-else-if="activeApplication"><div class="facts"><div><small>申请人</small><strong>{{ activeApplication.createdBy }}</strong></div><div><small>流程版本</small><strong>{{ activeApplication.processKey }} / v{{ activeApplication.definitionVersion }}</strong></div><div><small>当前任务</small><strong>{{ activeTask.taskName }}</strong></div><div><small>审批轮次</small><strong>第 {{ activeApplication.roundNo }} 轮</strong></div></div><ExpenseDetail v-if="activeApplication.businessReference?.type === 'EXPENSE'" :key="actorScope + ':' + activeTask.taskId + ':' + activeApplication.id + ':' + activeApplication.version" @task-activity="expenseTaskActivity" @return-missing="prepareExpenseReturn" :report-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :task-id="activeTask.taskId" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></ExpenseDetail><ExpensePlanDetail v-else-if="activeApplication.businessReference?.type === 'EXPENSE_PLAN'" :plan-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></ExpensePlanDetail><AdvanceRequestDetail v-else-if="activeApplication.businessReference?.type === 'ADVANCE_REQUEST'" :request-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></AdvanceRequestDetail><ProcurementPaymentDetail v-else-if="activeApplication.businessReference?.type === 'PROCUREMENT_PAYMENT'" :request-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></ProcurementPaymentDetail><BudgetAdjustmentDetail v-else-if="activeApplication.businessReference?.type === 'BUDGET_ADJUSTMENT'" :request-id="activeApplication.businessReference.id" :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" :locked="busy || writesBlocked" @changed="expenseTaskChanged"><template #restricted><FormFields :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /></template></BudgetAdjustmentDetail><FormFields v-else :schema="activeApplication.formSchema" :model-value="activeApplication.payload" :attachment-context="{ applicationId: activeApplication.id, scopeKey: actorScope }" readonly /><template v-if="!activeApplication.businessReference && activeApplication.formSchema"><TaskFields v-if="hasEditableFields(activeApplication.formSchema) && activeTask.canActDirectly !== false" :key="actorScope + activeTask.taskId" :task="activeTask" :scope-key="actorScope" :locked="busy || writesBlocked" :server-errors="taskFieldErrors" ref="taskFieldsPanel" @save="performFieldFilling" @dirty="taskFieldsDirty = $event" @refresh="refreshTask" @lost="taskAccessLost" /><FieldChanges :application-id="activeApplication.id" :scope-key="actorScope" :version="activeApplication.version" /></template></template>
                   <p v-else class="unavailable">正在加载申请详情…</p>
                   <div class="agent-note"><span>✦</span><div><strong>Agent 摘要</strong><p>在「Agent 摘要」中选择本轮可读字段，生成后核对来源并保存人工修订。审批以申请内容及核实结果为依据。</p></div></div>
                 </div>
@@ -1784,7 +1821,7 @@ onUnmounted(() => { sessionKeeper.stop(); workspaceEvents.disconnect(); unsubscr
                 <TaskDeadlineStatus :due-at="activeTask.dueAt" />
                 <p v-if="expenseTaskBusy" class="inline-error" role="status">费用操作尚未结束。请先保存或取消当前表单；结果待核对时请刷新费用状态。</p>
                 <p v-if="taskFieldsDirty" class="inline-error" role="status">本节点填写的内容尚未保存，请先保存或放弃修改，再办理任务。</p>
-                <TaskActions ref="taskActionsPanel" :key="actorScope + ':' + activeTask.taskId" :task="activeTask" :scope-key="actorScope" :locked="busy || writesBlocked || expenseTaskBusy || taskFieldsDirty || !activeApplication || !!detailError" @execute="performAction" @membership="performMembershipChange" @routing="performRouting" @refresh="expenseTaskChanged" />
+                <TaskActions ref="taskActionsPanel" :key="actorScope + ':' + activeTask.taskId" :task="activeTask" :scope-key="actorScope" :locked="busy || writesBlocked || expenseTaskBusy || taskFieldsDirty || !activeApplication || !!detailError" @execute="performAction" @membership="performMembershipChange" @routing="performRouting" @refresh="refreshTask" />
               </div>
               <div v-else class="empty-detail"><div class="empty-icon"><WorkspaceIcon name="inbox" /></div><h3>{{ detailLoading ? '正在读取待办…' : '选择一项待办' }}</h3><p>{{ detailLoading ? '正在核对当前处理权限与申请版本。' : '查看真实申请内容，完成批准、退回或转交。' }}</p></div>
             </div>
@@ -1925,7 +1962,7 @@ onUnmounted(() => { sessionKeeper.stop(); workspaceEvents.disconnect(); unsubscr
     </template>
   </div>
   <EnterpriseLogoutDialog v-if="logoutOpen" :return-focus="logoutReturnFocus" :fallback-focus="workspace" @close="logoutOpen = false" @choose="chooseLogout" />
-  <UnsavedConfirmationDialog v-if="confirmation.active" :key="confirmation.active.id" :request="confirmation.active" :return-focus="confirmationReturnFocus" :fallback-focus="workspace" @answer="(id, accepted) => confirmation.answer(id, accepted)" />
+  <UnsavedConfirmationDialog v-if="confirmation.active" :key="confirmation.active.id" :request="confirmation.active" :return-focus="confirmationReturnFocus" :fallback-focus="workspace" @answer="(id, answer) => confirmation.answer(id, answer)" />
   <PublicationDialog v-if="publicationOpen" :validation="validation.result" :checking="validation.loading" :validation-error="validation.error" :graph="quickGraph" :form-schema="definitionFormSchema" v-model:note="publicationNote" :name="definitionName" :process-key="definitionKey" :busy="busy" :blocked="writesBlocked" :error="publicationError" :return-focus="publicationReturnFocus" :fallback-focus="workspace" @close="publicationOpen = false" @submit="publishDraft" />
 </template>
 
