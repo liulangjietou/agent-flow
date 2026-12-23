@@ -57,6 +57,7 @@ import type { FirstWorkflowReport } from './firstWorkflow'
 import type { ApplicationComment, CommentDraft, CommentPage, CommentQuery } from './applicationComments'
 import { readCommentMentionPage, validateCommentReceipt, type CommentMentionFilter, type CommentMentionPage } from './commentMentions.js'
 import type { OperationsFilter, OperationsReport } from './approvalOperations'
+import type { WaitingFilter } from './approvalEfficiency'
 import type { DiagnosisFilter, DiagnosisPage } from './approvalDiagnosis'
 import type { BranchSample, HealthFinding } from './definitionHealth'
 import type { FinancialFilter } from './expenseFinancialReporting'
@@ -1047,6 +1048,8 @@ export const api = {
   agentInsights: (filter: { from: string; to: string; kind?: string; providerId?: string; modelVersion?: string }, signal: AbortSignal) => request<unknown>('/operations/agent-usage' + historyQuery(filter), { signal, cache: 'no-store' }),
   expenseFinancialReport: (filter: FinancialFilter, signal: AbortSignal) => request<unknown>('/reports/expense-finance' + historyQuery(filter), { signal }),
   approvalDiagnoses: (filter: DiagnosisFilter & { cursor?: string }, signal: AbortSignal) => request<DiagnosisPage>('/operations/approval-diagnoses' + historyQuery(filter), { signal }),
+  approvalEfficiency: (filter: OperationsFilter, signal: AbortSignal) => request<unknown>('/operations/approval-efficiency' + historyQuery(filter), { signal, cache: 'no-store' }),
+  approvalWaiting: (filter: WaitingFilter, signal: AbortSignal) => request<unknown>('/operations/approval-efficiency/waiting' + historyQuery(filter), { signal, cache: 'no-store' }),
   approvalOperations: (filter: OperationsFilter, signal: AbortSignal) => request<OperationsReport>('/operations/approvals' + historyQuery(filter), { signal }),
   firstWorkflow: (id: string, signal: AbortSignal) => request<FirstWorkflowReport>('/system/first-workflow' + (id ? '?definitionId=' + encodeURIComponent(id) : ''), { signal }),
   tenantInitialization: (signal: AbortSignal) => {

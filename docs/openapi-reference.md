@@ -70,6 +70,8 @@
 
 `GET /api/v1/operations/approval-diagnoses` 仅允许 ADMIN，列出无人可办、超时、状态不一致和待核实的在审申请，只读。响应带 `nextCursor` 时表示还有申请没有检查。详见 [审批异常诊断](approval-diagnosis.md)。
 
+`GET /api/v1/operations/approval-efficiency` 仅允许 ADMIN，返回整轮与节点耗时的 P50/P90、样本量和当前积压；`/waiting` 列出一个节点当前等待的申请。口径见[审批耗时与积压分析](approval-efficiency.md)。
+
 首次流程进度通过 `/system/first-workflow` 查询当前租户精确发布版本的实际轮次，不从旧版本或本地步骤勾选推断完成。详见[首次流程使用引导](first-workflow-guide.md)。
 
 跨端口浏览器调用时，`AGENTFLOW_WEB_ORIGIN` 必须与实际前端来源一致。CORS 过滤器在认证前核对来源和预检，实际请求仍需 Bearer 令牌；允许来源可读取结构化 401 响应。其他来源、未支持的方法和头仍被拒绝。

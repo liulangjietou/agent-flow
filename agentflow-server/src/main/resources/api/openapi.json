@@ -8427,6 +8427,270 @@
         ]
       }
     },
+    "/api/v1/operations/approval-efficiency": {
+      "get": {
+        "operationId": "approvalEfficiency",
+        "tags": [
+          "工作台"
+        ],
+        "summary": "审批耗时与积压分析",
+        "description": "ADMIN 租户内只读快照。历史耗时按 UTC 提交日期取轮次，按流程版本、提交时组织、第几轮和节点给出 P50/P90、样本量及未计入的各类数量。节点时长取实际开始到得出结论，会签不累加成员，退回后再次办理另计一次。当前积压不受提交日期限制，与已完成耗时分开。归档审计记录不影响结果。",
+        "x-access": "ADMIN",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalEfficiencyReport"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "不缓存租户统计快照",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_OPERATIONS_QUERY：日期、流程版本、节点、组织、续页位置或未知查询参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "提交开始日期，默认结束日期减 29 天",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "提交结束日期，包含该日且不晚于当前 UTC 日期",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "processKey",
+            "in": "query",
+            "required": false,
+            "description": "精确流程标识，留空表示全部",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "definitionVersion",
+            "in": "query",
+            "required": false,
+            "description": "精确流程版本；必须同时提供 processKey",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "organization",
+            "in": "query",
+            "required": false,
+            "description": "冻结的法人、部门或岗位名称包含匹配，忽略大小写；%/_/!按字面量，空值不限制；最多128字符。",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/operations/approval-efficiency/waiting": {
+      "get": {
+        "operationId": "approvalWaiting",
+        "tags": [
+          "工作台"
+        ],
+        "summary": "节点当前等待的申请",
+        "description": "ADMIN 租户内只读明细，等待最久的在前，每页 20 项。续页时把最后一项的 startedAt 和 applicationId 作为 afterStartedAt、afterId 传回，两者必须同时提供。已暂停的申请不列出。",
+        "x-access": "ADMIN",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalWaitingPage"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "不缓存租户统计快照",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_OPERATIONS_QUERY：日期、流程版本、节点、组织、续页位置或未知查询参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "processKey",
+            "in": "query",
+            "required": true,
+            "description": "精确流程标识",
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            }
+          },
+          {
+            "name": "definitionVersion",
+            "in": "query",
+            "required": true,
+            "description": "精确流程版本",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": true,
+            "description": "节点标识",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          },
+          {
+            "name": "organization",
+            "in": "query",
+            "required": false,
+            "description": "冻结的法人、部门或岗位名称包含匹配，忽略大小写；%/_/!按字面量，空值不限制；最多128字符。",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "afterStartedAt",
+            "in": "query",
+            "required": false,
+            "description": "上一页最后一项的 startedAt",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "afterId",
+            "in": "query",
+            "required": false,
+            "description": "上一页最后一项的 applicationId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/system/first-workflow": {
       "get": {
         "operationId": "firstWorkflow",
@@ -108824,6 +109088,493 @@
             }
           }
         }
+      },
+      "ApprovalRoundSpan": {
+        "type": "object",
+        "properties": {
+          "rounds": {
+            "description": "轮次数，等于样本与其余各类之和",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "samples": {
+            "description": "已批准且时刻有效的轮次，分位数的样本量",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p50Seconds": {
+            "description": "最近秩 P50，没有样本时省略",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p90Seconds": {
+            "description": "最近秩 P90，没有样本时省略",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "returned": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "rejected": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "terminated": {
+            "description": "撤回、终止或作废",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "inApproval": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "invalidTiming": {
+            "description": "已批准但完成时刻缺失或早于提交",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "rounds",
+          "samples",
+          "returned",
+          "rejected",
+          "terminated",
+          "inApproval",
+          "invalidTiming"
+        ]
+      },
+      "ApprovalVersionSpan": {
+        "type": "object",
+        "properties": {
+          "processKey": {
+            "type": "string"
+          },
+          "definitionVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "span": {
+            "$ref": "#/components/schemas/ApprovalRoundSpan"
+          }
+        },
+        "required": [
+          "processKey",
+          "definitionVersion",
+          "span"
+        ]
+      },
+      "ApprovalOrganizationSpan": {
+        "type": "object",
+        "properties": {
+          "legalEntityName": {
+            "type": "string",
+            "description": "提交时冻结的法人名称，未记录时省略"
+          },
+          "departmentName": {
+            "type": "string",
+            "description": "提交时冻结的部门名称，未记录时省略"
+          },
+          "span": {
+            "$ref": "#/components/schemas/ApprovalRoundSpan"
+          }
+        },
+        "required": [
+          "span"
+        ]
+      },
+      "ApprovalRoundNumberSpan": {
+        "type": "object",
+        "properties": {
+          "roundNo": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "andAbove": {
+            "type": "boolean",
+            "description": "true 表示包含之后的全部轮次"
+          },
+          "span": {
+            "$ref": "#/components/schemas/ApprovalRoundSpan"
+          }
+        },
+        "required": [
+          "roundNo",
+          "andAbove",
+          "span"
+        ]
+      },
+      "ApprovalNodeSpan": {
+        "type": "object",
+        "properties": {
+          "processKey": {
+            "type": "string"
+          },
+          "definitionVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "nodeName": {
+            "type": "string"
+          },
+          "visits": {
+            "description": "办理次数，等于样本与其余各类之和",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "applications": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "repeatVisits": {
+            "description": "同一申请再次办理该节点的次数",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "samples": {
+            "description": "有办理结论且时刻有效的次数",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p50Seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p90Seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "unfinished": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "terminated": {
+            "description": "撤回、终止或其他分支结束",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "unrecorded": {
+            "description": "已结束但缺少办理审计",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "invalidTiming": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "processKey",
+          "definitionVersion",
+          "nodeId",
+          "visits",
+          "applications",
+          "repeatVisits",
+          "samples",
+          "unfinished",
+          "terminated",
+          "unrecorded",
+          "invalidTiming"
+        ]
+      },
+      "ApprovalWaitingNode": {
+        "type": "object",
+        "properties": {
+          "processKey": {
+            "type": "string"
+          },
+          "definitionVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "nodeName": {
+            "type": "string"
+          },
+          "approvals": {
+            "description": "等待该节点结论的申请数，会签一次只计一份",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "tasks": {
+            "description": "尚未办理的待办数",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p50Seconds": {
+            "description": "已等待时长",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p90Seconds": {
+            "description": "已等待时长",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "oldestStartedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "oldestSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "processKey",
+          "definitionVersion",
+          "nodeId",
+          "approvals",
+          "tasks",
+          "p50Seconds",
+          "p90Seconds",
+          "oldestStartedAt",
+          "oldestSeconds"
+        ]
+      },
+      "ApprovalBacklog": {
+        "type": "object",
+        "properties": {
+          "approvals": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "tasks": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "pausedApprovals": {
+            "description": "已暂停，不计等待时长",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalWaitingNode"
+            },
+            "maxItems": 50
+          },
+          "moreNodes": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "approvals",
+          "tasks",
+          "pausedApprovals",
+          "nodes",
+          "moreNodes"
+        ]
+      },
+      "ApprovalEfficiencyReport": {
+        "type": "object",
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "timeZone": {
+            "type": "string",
+            "const": "UTC"
+          },
+          "processKey": {
+            "type": "string"
+          },
+          "definitionVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "organization": {
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ApprovalRoundSpan"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalVersionSpan"
+            },
+            "maxItems": 50
+          },
+          "moreVersions": {
+            "type": "boolean"
+          },
+          "organizations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalOrganizationSpan"
+            },
+            "maxItems": 50
+          },
+          "moreOrganizations": {
+            "type": "boolean"
+          },
+          "roundNumbers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRoundNumberSpan"
+            },
+            "maxItems": 3
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalNodeSpan"
+            },
+            "maxItems": 50
+          },
+          "moreNodes": {
+            "type": "boolean"
+          },
+          "unverifiedRounds": {
+            "description": "对不上流程历史、未计入节点统计的轮次",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "unrecordedHistoricalRounds": {
+            "description": "没有提交快照的历史轮次；不受日期和组织筛选影响",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "backlog": {
+            "$ref": "#/components/schemas/ApprovalBacklog"
+          }
+        },
+        "required": [
+          "generatedAt",
+          "from",
+          "to",
+          "timeZone",
+          "processKey",
+          "organization",
+          "total",
+          "versions",
+          "moreVersions",
+          "organizations",
+          "moreOrganizations",
+          "roundNumbers",
+          "nodes",
+          "moreNodes",
+          "unverifiedRounds",
+          "unrecordedHistoricalRounds",
+          "backlog"
+        ]
+      },
+      "ApprovalWaitingItem": {
+        "type": "object",
+        "properties": {
+          "applicationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "businessNo": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "roundNo": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "waitingSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "openTasks": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "applicationId",
+          "businessNo",
+          "title",
+          "roundNo",
+          "startedAt",
+          "waitingSeconds",
+          "openTasks"
+        ]
+      },
+      "ApprovalWaitingPage": {
+        "type": "object",
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalWaitingItem"
+            },
+            "maxItems": 20
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "generatedAt",
+          "items",
+          "more"
+        ]
       }
     }
   }
