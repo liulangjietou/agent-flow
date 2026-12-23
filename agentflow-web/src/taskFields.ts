@@ -28,7 +28,7 @@ export function readFieldChanges(value: unknown): TaskFieldChange[] {
 }
 /** 只取表单内的内容：暂不适用的字段保留在本地，条件恢复后继续使用，但不展示也不提交。 */
 export function shownValues(form: FormSchema, values: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(form.fields.filter(field => Object.hasOwn(values, field.key)).map(field => [field.key, values[field.key]]))
+  return Object.fromEntries(form.fields.filter(field => Object.prototype.hasOwnProperty.call(values, field.key)).map(field => [field.key, values[field.key]]))
 }
 /** 修改后不再适用、保存时会被服务端清除的原有内容。 */
 export function clearedFields(before: TaskEditableFields, form: FormSchema): FormField[] {
