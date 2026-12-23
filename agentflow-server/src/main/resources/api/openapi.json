@@ -8156,6 +8156,151 @@
         ]
       }
     },
+    "/api/v1/operations/agent-usage": {
+      "get": {
+        "operationId": "agentInsights",
+        "tags": [
+          "工作台"
+        ],
+        "summary": "汇总本租户助手运行、用量与人工复核",
+        "description": "ADMIN 只读。读完范围内的全部运行后汇总，不受本人列表的一百条限制；超过 10 万次时拒绝，不返回部分结果。不含人员、单据、运行编号、提示词、材料和凭据。成本只用服务商返回的用量和部署的价格文件估算。字段准确率与风险漏报率需要财务标注，不在此接口提供。",
+        "x-access": "ADMIN",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentInsightsReport"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "不缓存租户统计",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_AGENT_QUERY：日期、用途或模型筛选无效，或包含未知、重复参数",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "AGENT_INSIGHTS_RANGE_TOO_LARGE：范围内运行超过 10 万次，须缩短日期或只选一种用途",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "开始执行的 UTC 日期，默认 to 减 29 天；最长 366 天",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "结束 UTC 日期，包含该日，默认今天",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "用途",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "SUMMARY",
+                "DRAFT",
+                "INVOICE",
+                "EXPENSE_DRAFT",
+                "PRECHECK_EXPLANATION",
+                "EXPENSE_RISK",
+                "HANDLING"
+              ]
+            }
+          },
+          {
+            "name": "providerId",
+            "in": "query",
+            "required": false,
+            "description": "提供方标识",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "modelVersion",
+            "in": "query",
+            "required": false,
+            "description": "模型版本，须与 providerId 一起使用",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/operations/approvals": {
       "get": {
         "operationId": "approvalOperations",
@@ -107812,6 +107957,438 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/FinanceConsistencyItem"
+            }
+          }
+        }
+      },
+      "AgentRunStatistics": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runs",
+          "succeeded",
+          "failed",
+          "unfinished",
+          "successRatePercent",
+          "failures",
+          "executionP95Millis",
+          "executionSamples",
+          "queueP95Millis",
+          "queueSamples",
+          "reportedRuns",
+          "notReportedRuns",
+          "invalidUsageRuns",
+          "inputTokens",
+          "outputTokens",
+          "totalTokens",
+          "reasoningTokens",
+          "reasoningKnownRuns"
+        ],
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "succeeded": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "模型输出通过格式检查，不代表业务采纳"
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unfinished": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "没有最终观测，可能仍在执行或记录中断；不计入成功率、耗时和用量"
+          },
+          "successRatePercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "成功数除以已结束的运行；没有样本时为 null"
+          },
+          "failures": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "按失败分类计数"
+          },
+          "executionP95Millis": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "最近秩 P95"
+          },
+          "executionSamples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "queueP95Millis": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "queueSamples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reportedRuns": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "服务商返回了可用用量的运行"
+          },
+          "notReportedRuns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "invalidUsageRuns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inputTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "只合计已返回的用量"
+          },
+          "outputTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "totalTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "reasoningTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "只合计有推理明细的运行"
+          },
+          "reasoningKnownRuns": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "AgentReviewStatistics": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "reviewed",
+          "adopted",
+          "dismissed",
+          "awaitingReview",
+          "adoptionRatePercent",
+          "comparedRuns",
+          "modifiedRuns",
+          "modificationRatePercent",
+          "confirmedFields",
+          "unchangedFields",
+          "fieldAgreementPercent"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "SUMMARY",
+              "DRAFT",
+              "INVOICE",
+              "EXPENSE_DRAFT",
+              "PRECHECK_EXPLANATION",
+              "EXPENSE_RISK",
+              "HANDLING"
+            ]
+          },
+          "reviewed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "adopted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "dismissed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "awaitingReview": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "adoptionRatePercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "采纳数除以已复核数"
+          },
+          "comparedRuns": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "保存了人工最终内容、可以与模型原文比较的运行"
+          },
+          "modifiedRuns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modificationRatePercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "采纳前修改过的比例"
+          },
+          "confirmedFields": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "人工勾选采用的字段"
+          },
+          "unchangedFields": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fieldAgreementPercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "采用字段中没有修改的比例，不是字段准确率"
+          }
+        }
+      },
+      "AgentInsightsReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generatedAt",
+          "from",
+          "to",
+          "timeZone",
+          "kind",
+          "providerId",
+          "modelVersion",
+          "total",
+          "groups",
+          "models",
+          "unattributedRuns",
+          "priceStatus",
+          "costs",
+          "unpriced",
+          "reviews"
+        ],
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "timeZone": {
+            "type": "string",
+            "const": "UTC"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "SUMMARY",
+              "DRAFT",
+              "INVOICE",
+              "EXPENSE_DRAFT",
+              "PRECHECK_EXPLANATION",
+              "EXPENSE_RISK",
+              "HANDLING",
+              null
+            ]
+          },
+          "providerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "modelVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "$ref": "#/components/schemas/AgentRunStatistics"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "providerId",
+                "modelVersion",
+                "statistics"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "SUMMARY",
+                    "DRAFT",
+                    "INVOICE",
+                    "EXPENSE_DRAFT",
+                    "PRECHECK_EXPLANATION",
+                    "EXPENSE_RISK",
+                    "HANDLING"
+                  ]
+                },
+                "providerId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "服务商没有返回时为 null"
+                },
+                "modelVersion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "statistics": {
+                  "$ref": "#/components/schemas/AgentRunStatistics"
+                }
+              }
+            }
+          },
+          "models": {
+            "type": "array",
+            "description": "范围内出现过的模型，不受模型筛选影响",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "providerId",
+                "modelVersion"
+              ],
+              "properties": {
+                "providerId": {
+                  "type": "string"
+                },
+                "modelVersion": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "unattributedRuns": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "范围内没有返回模型的运行"
+          },
+          "priceStatus": {
+            "type": "string",
+            "enum": [
+              "NOT_CONFIGURED",
+              "AVAILABLE",
+              "INVALID"
+            ]
+          },
+          "costs": {
+            "type": "array",
+            "description": "按模型、价格版本和币种分别合计，不同币种不相加",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "providerId",
+                "modelVersion",
+                "priceVersion",
+                "currency",
+                "runs",
+                "amount"
+              ],
+              "properties": {
+                "providerId": {
+                  "type": "string"
+                },
+                "modelVersion": {
+                  "type": "string"
+                },
+                "priceVersion": {
+                  "type": "string"
+                },
+                "currency": {
+                  "type": "string"
+                },
+                "runs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "amount": {
+                  "type": "string",
+                  "description": "十进制估算金额，不是账单"
+                }
+              }
+            }
+          },
+          "unpriced": {
+            "type": "object",
+            "description": "已结束但不能估算成本的运行，按原因计数",
+            "propertyNames": {
+              "enum": [
+                "USAGE_NOT_REPORTED",
+                "USAGE_INVALID",
+                "USAGE_TOTAL_UNEXPLAINED",
+                "PRICEBOOK_MISSING",
+                "PRICE_NOT_FOUND",
+                "REASONING_PRICE_MISSING"
+              ]
+            },
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentReviewStatistics"
             }
           }
         }

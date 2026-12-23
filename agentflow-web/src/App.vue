@@ -103,6 +103,7 @@ const MyApprovalProxies = defineAsyncComponent(() => import('./components/MyAppr
 const ApprovalProxyManager = defineAsyncComponent(() => import('./components/ApprovalProxyManager.vue'))
 const BusinessCalendars = defineAsyncComponent(() => import('./components/BusinessCalendars.vue'))
 const ApprovalOperations = defineAsyncComponent(() => import('./components/ApprovalOperations.vue'))
+const AgentInsights = defineAsyncComponent(() => import('./components/AgentInsights.vue'))
 const FinanceConsistency = defineAsyncComponent(() => import('./components/FinanceConsistency.vue'))
 const ExpenseFinancialReporting = defineAsyncComponent(() => import('./components/ExpenseFinancialReporting.vue'))
 const ApiReference = defineAsyncComponent(() => import('./components/ApiReference.vue'))
@@ -1850,7 +1851,7 @@ onUnmounted(() => { stopRouteGuard(); sessionKeeper.stop(); workspaceEvents.disc
           <ExpenseFinancialReporting :key="financialReportScope" :scope-key="financialReportScope" :refresh-version="templateRefresh" />
           <FinanceConsistency :key="financialReportScope + ':consistency'" :scope-key="financialReportScope" :refresh-version="templateRefresh" @open="recordApplicationId = $event" />
         </template>
-        <ApprovalOperations v-else-if="page === 'operations' && canInspectSystem" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" @open="recordApplicationId = $event" />
+        <template v-else-if="page === 'operations' && canInspectSystem"><ApprovalOperations :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" @open="recordApplicationId = $event" /><AgentInsights :scope-key="actorScope" :refresh-version="templateRefresh" /></template>
         <AccountMappingManager v-else-if="page === 'account-mappings' && canConfigureFinance" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />
         <ExpenseConfigurationManager v-else-if="page === 'expense-configuration' && canConfigureFinance" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />
         <OrganizationDirectory v-else-if="page === 'organization' && canInspectSystem" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />

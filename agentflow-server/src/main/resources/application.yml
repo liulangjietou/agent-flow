@@ -68,6 +68,9 @@ agentflow:
   finance-consistency:
     # 单据停留在同一付款状态超过该时长时提醒；只影响标记，不触发处理。
     attention-after: ${AGENTFLOW_FINANCE_CONSISTENCY_ATTENTION_AFTER:PT24H}
+  agent-insights:
+    # 模型价格文件路径，格式与 scripts/evaluate-expense-agent.py 的 --pricebook 相同；留空不估算成本。
+    pricebook-file: ${AGENTFLOW_AGENT_PRICEBOOK_FILE:}
   finance-gateway:
     enabled: ${AGENTFLOW_FINANCE_GATEWAY_ENABLED:false}
     tenants: {}

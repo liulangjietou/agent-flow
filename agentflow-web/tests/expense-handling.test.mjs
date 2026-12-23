@@ -51,6 +51,19 @@ test('用量读取失败只显示错误，重试成功后才显示空态', async
   } finally { panel.app.unmount() }
 })
 
+test('本人记录可以只看失败，并说明原因和下一步', async () => {
+  api.agentUsage = async () => [usage(), { ...usage(), runId: uuid(5), outcome: 'MODEL_TIMEOUT' }]
+  const panel = mountUsage()
+  try {
+    panel.state.toggle({ target: { open: true } }); await settle(); await nextTick()
+    assert.match(panel.text(), /模型输出已通过格式检查/); assert.match(panel.text(), /模型在时限内没有返回/)
+    panel.state.failedOnly = true; await nextTick()
+    assert.doesNotMatch(panel.text(), /模型输出已通过格式检查/); assert.match(panel.text(), /模型超时/)
+    api.agentUsage = async () => [usage()]; await panel.state.load(); await nextTick()
+    assert.match(panel.text(), /这些记录里没有失败的执行/)
+  } finally { panel.app.unmount() }
+})
+
 test('办理历史拒绝跨单、重复记录、超过上限与伪造审批状态', () => {
   assert.deepEqual(model.readHandlingTasks([task()], uuid(2)), [task()])
   for (const change of [v => { v.reportId = uuid(8) }, v => { v.status = 'APPROVED' }, v => { v.steps = Array(33).fill(step()) }, v => { v.steps = [{ ...step(), number: 2 }] }, v => { v.steps = [{ ...step(), inputDigest: 'forged' }] }]) {

@@ -74,6 +74,8 @@ export interface AgentUsage { runId: string; kind: keyof typeof usageKinds; subj
 /** skipped 为同一页中无法读取、已略过的记录数。 */
 export type AgentUsageRows = AgentUsage[] & { skipped?: number }
 export const usageOutcomes: Record<string, string> = { IN_PROGRESS: '最终结果尚未记录', SUCCEEDED: '模型输出已通过格式检查', EXECUTION_FAILED: '执行异常', MODEL_TIMEOUT: '模型超时', MODEL_UNAVAILABLE: '模型不可用', INVALID_MODEL_OUTPUT: '输出校验失败', INPUT_UNAVAILABLE: '来源不可用' }
+/** 失败后的下一步；没有返回结果时只能查询原运行，不建议直接重发。 */
+export const usageAdvice: Record<string, string> = { EXECUTION_FAILED: '回到原业务页面查看状态，再决定是否重新发起。', MODEL_TIMEOUT: '模型在时限内没有返回。稍后可以回到原业务页面重新发起。', MODEL_UNAVAILABLE: '模型没有启用、连接失败或当日额度已用完。请联系管理员。', INVALID_MODEL_OUTPUT: '模型返回的内容没有通过格式检查，没有采用。可以重新发起，或改为人工填写。', INPUT_UNAVAILABLE: '原材料已变化或不可读。请核对原单据后重新发起。' }
 /** 数字与合计关系能够核对才展示；旧记录没有推理明细时只要求总计不小于输入加输出。 */
 function verifiedUsage(row: Record<string, unknown>) {
   if (![row.inputTokens, row.outputTokens, row.totalTokens].every(nonnegative)) return false

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.agentflow.agent.insights.mapper.AgentInsightsMapper">
+    <sql id="scope">
+        tenant_id=#{tenant} AND recorded_at &gt;= #{start} AND recorded_at &lt; #{end}
+        <if test="kind != null">AND kind=#{kind}</if>
+    </sql>
+    <select id="count" resultType="long">SELECT COUNT(*) FROM agent_execution_usage WHERE <include refid="scope"/></select>
+    <select id="page" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT u.run_id,u.kind,u.recorded_at,u.state_json,
+            COALESCE(s.status,d.status,i.status,e.status,p.status,r.status) AS review_status,
+            CASE WHEN s.status='ADOPTED' THEN s.state_json WHEN d.status='ADOPTED' THEN d.state_json
+                WHEN i.status='CONFIRMED' THEN i.state_json END AS review_json
+        FROM (SELECT tenant_id,run_id,kind,recorded_at,state_json FROM agent_execution_usage WHERE <include refid="scope"/>
+            <if test="afterTime != null">
+                AND recorded_at &gt;= #{afterTime} AND (recorded_at &gt; #{afterTime} OR run_id &gt; #{afterRun} OR run_id=#{afterRun} AND kind &gt; #{afterKind})
+            </if>
+            ORDER BY recorded_at,run_id,kind LIMIT #{limit}) u
+        LEFT JOIN agent_assist_run s ON u.kind='SUMMARY' AND s.tenant_id=u.tenant_id AND s.id=u.run_id
+        LEFT JOIN agent_draft_assist_run d ON u.kind='DRAFT' AND d.tenant_id=u.tenant_id AND d.id=u.run_id
+        LEFT JOIN agent_invoice_extraction_run i ON u.kind='INVOICE' AND i.tenant_id=u.tenant_id AND i.id=u.run_id
+        LEFT JOIN agent_expense_draft_run e ON u.kind='EXPENSE_DRAFT' AND e.tenant_id=u.tenant_id AND e.id=u.run_id
+        LEFT JOIN agent_precheck_explanation_run p ON u.kind='PRECHECK_EXPLANATION' AND p.tenant_id=u.tenant_id AND p.id=u.run_id
+        LEFT JOIN agent_expense_risk_run r ON u.kind='EXPENSE_RISK' AND r.tenant_id=u.tenant_id AND r.id=u.run_id
+        ORDER BY u.recorded_at,u.run_id,u.kind
+    </select>
+</mapper>
