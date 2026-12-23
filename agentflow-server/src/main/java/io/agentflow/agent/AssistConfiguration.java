@@ -65,6 +65,15 @@ public class AssistConfiguration {
         uri();
     }
 
+    /**
+     * 按用途一次解析实际目标：预览、确认、领取期限与发送都取自这里，不能分别读取全局值。
+     * 凭据不进入结果，只在实际发送时通过 {@link #apiKeyFor} 取得。
+     */
+    public Target target(String promptVersion) {
+        return new Target(uriFor(promptVersion), providerFor(promptVersion), modelFor(promptVersion),
+                timeoutSecondsFor(promptVersion), maxCompletionTokensFor(promptVersion), targetDigest(promptVersion));
+    }
+
     /** 不追随重定向；明文 HTTP 仅用于明确回环主机。 */
     public URI uri() { return validateUri(endpoint); }
 
@@ -162,6 +171,15 @@ public class AssistConfiguration {
     public void setDailyTokenQuota(long value) { dailyTokenQuota = value; }
     public Map<String, Purpose> getPurposes() { return purposes; }
     public void setPurposes(Map<String, Purpose> value) { purposes = value == null ? new LinkedHashMap<>() : new LinkedHashMap<>(value); }
+
+    /**
+     * 某一用途当前生效的目标；超时是单次模型请求（含限流重试）的共享预算。
+     * @author owlzhangfq@gmail.com
+     */
+    public record Target(URI endpoint, String providerId, String model, int timeoutSeconds, int maxCompletionTokens, String digest) {
+        /** 供人核对的目标标识，只含主机与端口。 */
+        public String destination() { return endpoint.getAuthority(); }
+    }
 
     /**
      * 单一用途的模型、端点与凭据覆盖；未设置的字段沿用全局配置。

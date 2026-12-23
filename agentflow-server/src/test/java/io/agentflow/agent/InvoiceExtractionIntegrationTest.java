@@ -173,6 +173,27 @@ class InvoiceExtractionIntegrationTest {
         assertThat(service.list(invoice, 0, 1).total()).isOne();
     }
 
+    @Test void previewDeliveryAndLeaseFollowThePurposeTargetWhileLocalParsingNeedsNoModelTime() throws Exception {
+        try (var targets = new SeparateModelTargets(configuration, InvoiceExtractionRun.CONTRACT_VERSION)) {
+            UUID invoice = original(FALLBACK); int requests = REQUESTS.get(); var input = service.input(invoice);
+            assertThat(input.destination()).isEqualTo(targets.purposeDestination());
+            assertThat(input.providerId()).isEqualTo(SeparateModelTargets.PURPOSE_PROVIDER);
+            UUID id = queue(service.prepare(invoice), input.targetDigest()); worker.poll();
+            assertThat(service.get(invoice, id).status()).isEqualTo(COMPLETED);
+            assertThat(REQUESTS.get()).isEqualTo(requests + 1); assertThat(targets.globalRequests()).isZero();
+            UUID leased = queue(service.prepare(original(FALLBACK)), target()); service.claim("demo", leased, Instant.now());
+            assertLease(leased, 180);
+            UUID local = queue(service.prepare(original(LOCAL)), null); service.claim("demo", local, Instant.now());
+            assertLease(local, 60);
+        }
+    }
+
+    /** 领取时刻在取得锁后确定；租约列只存到微秒，而 Linux 时钟精确到纳秒，只容许这一存储误差。 */
+    private void assertLease(UUID id, long seconds) {
+        assertThat(runs.lease("demo", id)).isCloseTo(runs.find("demo", id).orElseThrow().state().startedAt().plusSeconds(seconds),
+                org.assertj.core.api.Assertions.within(1, java.time.temporal.ChronoUnit.MICROS));
+    }
+
     @Test void preparedInputHistoryAndConfirmationAreBoundToOriginalOwnerAndTenant() {
         UUID invoice = original(LOCAL); var prepared = service.prepare(invoice); UUID id = queue(prepared, null); worker.poll();
         for (String other : List.of("bob", "admin")) {

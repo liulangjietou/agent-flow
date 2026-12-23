@@ -158,6 +158,20 @@ class ExpenseDraftAssistIntegrationTest {
         assertThat(editorPage.path("items")).hasSize(1);
     }
 
+    @Test void previewDeliveryAndLeaseFollowThePurposeTargetAndCoverTheCatalogRefresh() throws Exception {
+        try (var targets = new SeparateModelTargets(configuration, ExpenseDraftAssistRun.PROMPT_VERSION)) {
+            var report = report(); int before = MODEL_CALLS.get(); var preview = preview(report);
+            assertThat(preview.path("destination").asText()).isEqualTo(targets.purposeDestination());
+            assertThat(preview.path("providerId").asText()).isEqualTo(SeparateModelTargets.PURPOSE_PROVIDER);
+            UUID id = queue(report); worker.poll(); var state = runs.find("demo", id).orElseThrow().state();
+            assertThat(state.status()).isEqualTo(ExpenseDraftAssistRun.Status.COMPLETED);
+            // 领取后还要重读一次财务目录，其超时独立配置，不能挤占模型时间或宽限。
+            long catalogSeconds = finance.getTenants().get("demo").getTimeoutSeconds();
+            assertThat(state.leaseUntil()).isEqualTo(state.startedAt().plusSeconds(150 + catalogSeconds));
+            assertThat(MODEL_CALLS.get()).isEqualTo(before + 1); assertThat(targets.globalRequests()).isZero();
+        }
+    }
+
     @Test void automaticDraftUsesTheOriginalQueueAndConfirmationBeforeCompleting() throws Exception {
         var report = report(); String handling = "/api/v1/expense-reports/" + report.id() + "/handling-tasks";
         var task = agentCommand(handling, Map.of("applicationVersion", 1, "financialVersion", 1, "goal", "整理费用草稿"), 201);

@@ -38,7 +38,7 @@ public class AssistWorker {
                     if (job == null) continue;
                     LOG.info("Agent execution claimed, errorCode={}, runId={}", "NONE", candidate.runId());
                     AssistSuggestion suggestion = null; AssistRun.Failure failure = null;
-                    try { suggestion = telemetry.execute(candidate.tenantId(), job.requester().userId(), AgentExecutionUsage.Kind.SUMMARY, candidate.runId(), claimedAt, () -> model.generate(AssistConfiguration.PROMPT_VERSION, job.sources())); }
+                    try { suggestion = telemetry.execute(candidate.tenantId(), job.requester().userId(), AgentExecutionUsage.Kind.SUMMARY, candidate.runId(), claimedAt, () -> model.generate(AssistConfiguration.PROMPT_VERSION, job.targetDigest(), job.sources())); }
                     catch (AssistModelPort.ModelFailure modelFailure) { failure = modelFailure.failure(); }
                     execution.finish(job, suggestion, failure, Instant.now());
                 } catch (RuntimeException failure) {
