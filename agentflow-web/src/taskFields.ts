@@ -4,8 +4,8 @@ import type { FormField, FormSchema } from './formSchema.js'
 export interface TaskEditableFields { taskId: string; applicationVersion: number; formSchema: FormSchema; values: Record<string, unknown>; conditional?: boolean }
 export interface TaskFieldsInput { expectedVersion: number; values: Record<string, unknown> }
 export interface TaskFieldsReceipt { taskId: string; applicationId: string; applicationVersion: number; auditEventId: string }
-/** 一次修改前后的内容，只含查看人可见的字段。@author owlzhangfq@gmail.com */
-export interface TaskFieldChange { id: string; roundNo: number; nodeName: string | null; actor: string; changedAt: string; formSchema: FormSchema; before: Record<string, unknown>; after: Record<string, unknown> }
+/** 一次修改前后的内容，只含查看人可见的字段；linkedFields 是随填写自动计算的字段。升级期间旧实例不返回 nodeId 和 linkedFields。@author owlzhangfq@gmail.com */
+export interface TaskFieldChange { id: string; roundNo: number; nodeId?: string; nodeName: string | null; actor: string; changedAt: string; formSchema: FormSchema; linkedFields?: string[]; before: Record<string, unknown>; after: Record<string, unknown> }
 
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -23,7 +23,8 @@ export function readEditableFields(value: unknown, taskId: string): TaskEditable
 }
 export function readFieldChanges(value: unknown): TaskFieldChange[] {
   if (!Array.isArray(value) || !value.every(item => record(item) && text(item.id) && Number.isSafeInteger(item.roundNo) && text(item.actor)
-    && text(item.changedAt) && schema(item.formSchema) && record(item.before) && record(item.after))) throw unreadable()
+    && text(item.changedAt) && schema(item.formSchema) && record(item.before) && record(item.after)
+    && (item.nodeId === undefined || text(item.nodeId)) && (item.linkedFields === undefined || Array.isArray(item.linkedFields) && item.linkedFields.every(text)))) throw unreadable()
   return value as TaskFieldChange[]
 }
 /** 只取表单内的内容：暂不适用的字段保留在本地，条件恢复后继续使用，但不展示也不提交。 */

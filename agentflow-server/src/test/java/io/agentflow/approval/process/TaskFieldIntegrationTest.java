@@ -10,7 +10,11 @@ import io.agentflow.form.FieldVisibility;
 import io.agentflow.form.FormSchema;
 import io.agentflow.form.FormSchema.Field;
 import io.agentflow.form.FormSchema.FieldType;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,15 +23,21 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import javax.sql.DataSource;
 import org.flowable.engine.TaskService;
 import org.flowable.task.api.Task;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
@@ -68,7 +78,7 @@ class TaskFieldIntegrationTest {
         assertThat(detail.path("status").asText()).isEqualTo("IN_APPROVAL");
         assertThat(jdbc.queryForObject("SELECT payload_json FROM approval_submission_round WHERE application_id=?", String.class, id)).doesNotContain("approved");
         assertThat(jdbc.queryForObject("SELECT payload_json FROM audit_event WHERE application_id=? AND action='FILL_FIELDS'", String.class, id))
-                .contains("修改了 3 个字段").doesNotContain("内部说明", "5000");
+                .contains("修改了申请内容").doesNotContain("个字段", "内部说明", "5000");
         // 填写后任务仍待办理；批准时按新金额进入经理节点。
         assertThat(task(id).getId()).isEqualTo(first.getId());
         act(id, "finance", "APPROVE");
@@ -160,6 +170,68 @@ class TaskFieldIntegrationTest {
             assertThat(change.at("/0/actor").asText()).isEqualTo("finance"); assertThat(change.at("/0/nodeName").asText()).isEqualTo("财务核定");
             assertThat(change.at("/0/roundNo").asInt()).isOne(); assertThat(change.at("/0/changedAt").asText()).isNotBlank();
         }
+    }
+
+    @Test
+    void everySaveAndTheResubmittedContentRemainTraceable() throws Exception {
+        String id = submit("user:finance", Map.of());
+        fill(task(id), "finance", id, Map.of("approved", "80", "secret", "依据"), 200, null);
+        var cleared = new HashMap<String, Object>(Map.of("approved", "60")); cleared.put("secret", null);
+        fill(task(id), "finance", id, cleared, 200, null);
+        act(id, "finance", "RETURN");
+        var revised = mvc.perform(MockMvcRequestBuilders.put("/api/v1/applications/" + id).header("Idempotency-Key", UUID.randomUUID().toString())
+                .header("Authorization", "Bearer " + auth.login("demo", "employee", "demo").token()).contentType(MediaType.APPLICATION_JSON)
+                .content(json.write(Map.of("expectedVersion", version(id), "title", "节点填写", "payload", Map.of("claimed", "90", "approved", "60"))))).andReturn().getResponse();
+        assertThat(revised.getStatus()).as(revised.getContentAsString(StandardCharsets.UTF_8)).isEqualTo(200);
+        post("/applications/" + id + "/submit", "employee", UUID.randomUUID().toString(), Map.of("expectedVersion", version(id)), 200);
+        fill(task(id), "finance", id, Map.of("approved", "70"), 200, null);
+
+        var changes = get("/applications/" + id + "/field-changes", "employee", 200);
+        assertThat(changes.findValuesAsText("roundNo")).containsExactly("1", "1", "2");
+        assertThat(changes.findValuesAsText("nodeId")).containsOnly("review");
+        assertThat(changes.at("/0/after/approved").asText()).isEqualTo("80"); assertThat(changes.at("/1/before/approved").asText()).isEqualTo("80");
+        assertThat(changes.at("/1/after/approved").asText()).isEqualTo("60"); assertThat(changes.at("/1/after").has("secret")).isTrue(); assertThat(changes.at("/1/after/secret").isNull()).isTrue();
+        // 自动计算的结果与办理人直接填写的内容分开标明。
+        assertThat(changes.path(0).path("linkedFields")).extracting(JsonNode::asText).containsExactly("gap");
+        assertThat(changes.at("/2/before/approved").asText()).isEqualTo("60"); assertThat(changes.at("/2/after/approved").asText()).isEqualTo("70");
+        var rounds = get("/applications/" + id + "/rounds", "employee", 200);
+        assertThat(rounds.findValues("payload")).extracting(value -> value.path("claimed").asText()).containsExactlyInAnyOrder("100", "90");
+        assertThat(rounds.toString()).doesNotContain("\"80\"", "\"70\"");
+    }
+
+    @Test
+    void savesThatTouchOnlyHiddenFieldsAreNotRevealed() throws Exception {
+        String id = submit("user:finance", Map.of(), Map.of("review", FieldVisibility.EDITABLE, "large", FieldVisibility.HIDDEN), Map.of("review", FieldVisibility.EDITABLE));
+        fill(task(id), "finance", id, Map.of("approved", "5000", "secret", "依据"), 200, null);
+        fill(task(id), "finance", id, Map.of("secret", "补充依据"), 200, null);
+        act(id, "finance", "APPROVE");
+        assertThat(get("/applications/" + id + "/field-changes", "employee", 200)).hasSize(2);
+        var shown = get("/applications/" + id + "/field-changes", "manager", 200);
+        assertThat(shown).hasSize(1);
+        assertThat(shown.toString()).doesNotContain("secret", "内部说明", "依据");
+    }
+
+    @Test
+    void longHistoryReadsEachRoundOnlyOnce() throws Exception {
+        String id = submit("user:finance", Map.of());
+        fill(task(id), "finance", id, Map.of("approved", "5001"), 200, null);
+        fill(task(id), "finance", id, Map.of("approved", "5002"), 200, null);
+        for (String user : List.of("employee", "manager")) {
+            if (user.equals("manager")) act(id, "finance", "APPROVE");
+            long few = statements(id, user);
+            for (int index = 0; index < 20; index++) copyLastChange(id);
+            assertThat(statements(id, user)).as(user).isEqualTo(few);
+        }
+        assertThat(get("/applications/" + id + "/field-changes", "manager", 200)).hasSize(42);
+    }
+
+    @Test
+    void legacyFieldCountsAreNotShownInTheTimeline() throws Exception {
+        String id = submit("user:finance", Map.of());
+        fill(task(id), "finance", id, Map.of("approved", "5000", "secret", "依据"), 200, null);
+        jdbc.update("UPDATE audit_event SET payload_json=REPLACE(payload_json,'修改了申请内容','修改了 3 个字段') WHERE application_id=? AND action='FILL_FIELDS'", id);
+        var event = get("/applications/" + id + "/audit?action=FILL_FIELDS", "employee", 200).path("items").path(0);
+        assertThat(event.path("comment").asText()).isEqualTo("修改了申请内容");
     }
 
     @Test
@@ -272,6 +344,16 @@ class TaskFieldIntegrationTest {
         assertThat(((Map<?, ?>) tasks.getVariable(task.getId(), "formData")).get("approved")).hasToString("5000");
         assertThat(changes(id)).isEqualTo(1);
     }
+    private void copyLastChange(String id) {
+        jdbc.update("INSERT INTO task_field_change(id,tenant_id,application_id,round_no,application_version,task_id,node_id,node_name,actor_id,before_json,after_json,changed_at) "
+                + "SELECT ?,tenant_id,application_id,round_no,application_version+1,task_id,node_id,node_name,actor_id,before_json,after_json,changed_at FROM task_field_change "
+                + "WHERE application_id=? AND application_version=(SELECT MAX(application_version) FROM task_field_change WHERE application_id=?)", UUID.randomUUID().toString(), id, id);
+    }
+    private long statements(String id, String user) throws Exception {
+        String token = auth.login("demo", user, "demo").token(); long before = STATEMENTS.get();
+        mvc.perform(MockMvcRequestBuilders.get("/api/v1/applications/" + id + "/field-changes").header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        return STATEMENTS.get() - before;
+    }
     private int changes(String id) { return jdbc.queryForObject("SELECT COUNT(*) FROM task_field_change WHERE application_id=?", Integer.class, id); }
     private int raw(String path, Object body) throws Exception {
         return mvc.perform(MockMvcRequestBuilders.post("/api/v1" + path).header("Idempotency-Key", UUID.randomUUID().toString())
@@ -280,9 +362,10 @@ class TaskFieldIntegrationTest {
     }
 
     private String submit(String rule, Map<String, String> extra) throws Exception { return submit(rule, extra, Map.of("review", FieldVisibility.EDITABLE)); }
-    private String submit(String rule, Map<String, String> extra, Map<String, FieldVisibility> editable) throws Exception {
+    private String submit(String rule, Map<String, String> extra, Map<String, FieldVisibility> editable) throws Exception { return submit(rule, extra, editable, editable); }
+    private String submit(String rule, Map<String, String> extra, Map<String, FieldVisibility> secret, Map<String, FieldVisibility> editable) throws Exception {
         var schema = new FormSchema(3, List.of(number("claimed", true, null, null), number("approved", false, editable, null),
-                new Field("secret", "内部说明", FieldType.TEXT, false, null, null, null, null, null, null, null, true, editable),
+                new Field("secret", "内部说明", FieldType.TEXT, false, null, null, null, null, null, null, null, true, secret),
                 number("gap", false, null, new FieldCalculation(FieldCalculation.Operation.SUBTRACT, List.of("claimed", "approved"), null))));
         return submit(rule, extra, schema);
     }
@@ -326,5 +409,30 @@ class TaskFieldIntegrationTest {
     private JsonNode get(String path, String user, int status) throws Exception {
         return json.read(mvc.perform(MockMvcRequestBuilders.get("/api/v1" + path).header("Authorization", "Bearer " + auth.login("demo", user, "demo").token()))
                 .andExpect(status().is(status)).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8), JsonNode.class);
+    }
+
+    private static final AtomicLong STATEMENTS = new AtomicLong();
+
+    /**
+     * 统计本用例数据源准备的语句数，包含业务映射和引擎查询。
+     * @author owlzhangfq@gmail.com
+     */
+    @TestConfiguration
+    static class StatementCounting {
+        @Bean static BeanPostProcessor countingDataSource() {
+            return new BeanPostProcessor() {
+                @Override public Object postProcessAfterInitialization(Object bean, String name) {
+                    return bean instanceof DataSource source ? new DelegatingDataSource(source) {
+                        @Override public Connection getConnection() throws SQLException { return counting(super.getConnection()); }
+                    } : bean;
+                }
+            };
+        }
+        private static Connection counting(Connection target) {
+            return (Connection) Proxy.newProxyInstance(StatementCounting.class.getClassLoader(), new Class<?>[]{Connection.class}, (proxy, method, arguments) -> {
+                if (method.getName().equals("prepareStatement")) STATEMENTS.incrementAndGet();
+                try { return method.invoke(target, arguments); } catch (InvocationTargetException failure) { throw failure.getCause(); }
+            });
+        }
     }
 }

@@ -70,13 +70,12 @@ public class ApplicationFieldViews {
                 round.completedAt(), view.schema(), round.initiatorContext(), round.risk());
     }
 
-    /** 审批中的修改沿用当轮字段权限；只展示发生变化的字段，不携带引用其他字段的规则。 */
-    public FormFieldProjection changedFields(Application application, int roundNo, Set<String> keys, Map<String, Object> values) {
+    /** 审批中的修改沿用当轮字段权限；同一轮的多次修改共用一次权限读取。 */
+    public RoundFields roundFields(Application application, int roundNo) {
         var round = rounds.findByRound(application.tenantId(), application.id(), roundNo)
                 .orElseThrow(() -> new DomainException(ErrorCode.NOT_FOUND, "Submission round not found"));
-        var changed = new FormSchema(round.formSchema().schemaVersion(), round.formSchema().fields().stream()
-                .filter(field -> keys.contains(field.key())).map(FormSchema.Field::withoutRules).toList());
-        return project(application, changed, values, round.processInstanceId());
+        Actor actor = actors.actor();
+        return new RoundFields(round.formSchema(), unrestricted(actor, application) ? null : readableNodes(actor, application, round.processInstanceId()));
     }
 
     /** 自由文本模型结果无法可靠逐字段脱敏；看不到完整输入的身份不能读取这次完整运行记录。 */
@@ -92,10 +91,28 @@ public class ApplicationFieldViews {
     }
 
     private FormFieldProjection project(Actor actor, Application application, FormSchema schema, Map<String, Object> payload, String process) {
-        if (actor.userId().equals(application.createdBy()) || schema == null) return new FormFieldProjection(schema, payload, false);
-        Set<String> nodes = process != null && actor.hasRole(SystemRole.APPROVER) && recipients.eligible(actor.tenantId(), actor.userId())
+        if (unrestricted(actor, application) || schema == null) return new FormFieldProjection(schema, payload, false);
+        return FormFieldProjection.forNodes(schema, payload, readableNodes(actor, application, process));
+    }
+
+    private static boolean unrestricted(Actor actor, Application application) { return actor.userId().equals(application.createdBy()); }
+
+    private Set<String> readableNodes(Actor actor, Application application, String process) {
+        return process != null && actor.hasRole(SystemRole.APPROVER) && recipients.eligible(actor.tenantId(), actor.userId())
                 ? participants.stream().flatMap(port -> port.readableNodes(application.tenantId(), process, actor).stream())
                     .collect(java.util.stream.Collectors.toUnmodifiableSet()) : Set.of();
-        return FormFieldProjection.forNodes(schema, payload, nodes);
+    }
+
+    /**
+     * 查看人在一个提交轮次的字段权限；nodes 为空引用表示发起人，不受限制。
+     * @author owlzhangfq@gmail.com
+     */
+    public record RoundFields(FormSchema schema, Set<String> nodes) {
+        /** 只展示发生变化的字段，不携带引用其他字段的规则。 */
+        public FormFieldProjection changed(Set<String> keys, Map<String, Object> values) {
+            var changed = new FormSchema(schema.schemaVersion(), schema.fields().stream()
+                    .filter(field -> keys.contains(field.key())).map(FormSchema.Field::withoutRules).toList());
+            return nodes == null ? new FormFieldProjection(changed, values, false) : FormFieldProjection.forNodes(changed, values, nodes);
+        }
     }
 }

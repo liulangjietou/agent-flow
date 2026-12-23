@@ -33,6 +33,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -40,6 +41,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.flowable.engine.TaskService;
 import org.flowable.task.api.DelegationState;
 import org.flowable.task.api.Task;
@@ -55,6 +57,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class TaskFieldService {
     static final String FILL_ACTION = "FILL_FIELDS";
+    private static final String FILL_SUMMARY = "修改了申请内容";
     private final CurrentActor actors;
     private final FlowableTaskAuthorization authorization;
     private final FlowableApprovalResponsibilities responsibilities;
@@ -153,27 +156,35 @@ public class TaskFieldService {
         changes.append(UUID.randomUUID().toString(), application.tenantId(), application.id().toString(), application.roundNo(), application.version(),
                 taskId, task.getTaskDefinitionKey(), task.getName(), actor.userId(), json.write(only(before, changed)), json.write(only(after, changed)),
                 Instant.now().truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.UTC));
-        // 审计对更多人可见，只记录数量，字段名称和内容由按权限展示的修改记录提供。
+        // 审计对更多人可见；连数量也不记录，否则能与可见字段对比，推测出隐藏字段。
         String eventId = audit.record(new TaskAuditPort.TaskOperation(application.tenantId(), application.businessNo(), taskId, application.id(),
                 application.version(), application.roundNo(), task.getProcessInstanceId(), actor.userId(), FILL_ACTION,
-                "修改了 " + changed.size() + " 个字段", null, task.getTaskDefinitionKey(), task.getName(),
+                FILL_SUMMARY, null, task.getTaskDefinitionKey(), task.getName(),
                 ApplicationStatus.IN_APPROVAL, ApplicationStatus.IN_APPROVAL));
         return new Receipt(taskId, application.id(), application.version(), eventId);
     }
 
     /** 调用方已完成申请读取授权；内容按查看人在对应轮次的字段权限展示，完全隐藏的修改不返回。 */
     public List<Change> history(Application application) {
-        return SqlRows.map(changes.findAll(application.tenantId(), application.id().toString()), row -> change(application, row)).stream()
+        var fields = new HashMap<Integer, ApplicationFieldViews.RoundFields>();
+        return SqlRows.map(changes.findAll(application.tenantId(), application.id().toString()),
+                row -> change(row, fields.computeIfAbsent(row.getInt("round_no"), round -> views.roundFields(application, round)))).stream()
                 .filter(change -> !change.formSchema().fields().isEmpty()).toList();
     }
 
-    private Change change(Application application, SqlRow row) {
-        int round = row.getInt("round_no");
+    /** 审计时间线统一使用不含数量的说明，旧版本保存的字段数量不再展示。 */
+    public static String auditComment(String action, String comment) { return FILL_ACTION.equals(action) ? FILL_SUMMARY : comment; }
+
+    private Change change(SqlRow row, ApplicationFieldViews.RoundFields fields) {
+        String node = row.getString("node_id");
         var before = json.map(row.getString("before_json")); var after = json.map(row.getString("after_json"));
         var keys = new LinkedHashSet<>(before.keySet()); keys.addAll(after.keySet());
-        var shownBefore = views.changedFields(application, round, keys, before); var shownAfter = views.changedFields(application, round, keys, after);
-        return new Change(UUID.fromString(row.getString("id")), round, row.getString("node_name"), row.getString("actor_id"),
-                row.getObject("changed_at", OffsetDateTime.class).toInstant(), shownAfter.schema(), shownBefore.payload(), shownAfter.payload());
+        var shownBefore = fields.changed(keys, before); var shownAfter = fields.changed(keys, after);
+        // 未授权给本节点却发生变化的字段，只能是保存时自动计算的结果。
+        var granted = fields.schema().grantedFields(node).stream().map(FormSchema.Field::key).collect(Collectors.toSet());
+        var linked = shownAfter.schema().fields().stream().map(FormSchema.Field::key).filter(key -> !granted.contains(key)).toList();
+        return new Change(UUID.fromString(row.getString("id")), row.getInt("round_no"), node, row.getString("node_name"), row.getString("actor_id"),
+                row.getObject("changed_at", OffsetDateTime.class).toInstant(), shownAfter.schema(), linked, shownBefore.payload(), shownAfter.payload());
     }
 
     private boolean supported(Application application, Task task) {
@@ -214,9 +225,9 @@ public class TaskFieldService {
     public record Receipt(String taskId, UUID applicationId, long applicationVersion, String auditEventId) { }
 
     /**
-     * 一次修改前后的内容，formSchema 只含查看人可见的已修改字段。
+     * 一次修改前后的内容，formSchema 只含查看人可见的已修改字段；linkedFields 是其中随填写自动计算的字段。
      * @author owlzhangfq@gmail.com
      */
-    public record Change(UUID id, int roundNo, String nodeName, String actor, Instant changedAt, FormSchema formSchema,
-                         Map<String, Object> before, Map<String, Object> after) { }
+    public record Change(UUID id, int roundNo, String nodeId, String nodeName, String actor, Instant changedAt, FormSchema formSchema,
+                         List<String> linkedFields, Map<String, Object> before, Map<String, Object> after) { }
 }
