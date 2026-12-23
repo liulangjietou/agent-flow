@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
-import { usageKinds, usageOutcomes, type AgentUsage } from '../expenseHandling'
+import { tokenUsageText, usageKinds, usageOutcomes, type AgentUsageRows } from '../expenseHandling'
 const props = defineProps<{ scopeKey: string; subjectId?: string; refreshVersion?: number }>()
-const rows = ref<AgentUsage[]>([]), error = ref(''), loading = ref(false), opened = ref(false), loaded = ref(false)
+const rows = ref<AgentUsageRows>([]), error = ref(''), loading = ref(false), opened = ref(false), loaded = ref(false)
 let epoch = 0, controller: AbortController | null = null
 function stop() { epoch++; controller?.abort(); controller = null; loading.value = false }
 async function load() {
@@ -33,11 +33,11 @@ onUnmounted(stop)
       <article v-for="row in rows" :key="row.kind + row.runId">
         <div class="record-heading"><strong>{{ usageKinds[row.kind] }}</strong><span class="usage-outcome" :class="{ running: row.outcome === 'IN_PROGRESS' }">{{ usageOutcomes[row.outcome] }}</span><time :datetime="row.startedAt">{{ new Date(row.startedAt).toLocaleString('zh-CN') }}</time></div>
         <dl class="usage-facts"><div><dt>模型版本</dt><dd>{{ row.modelVersion ?? '未返回' }}</dd></div><div><dt>排队耗时</dt><dd>{{ row.queueMillis }} ms</dd></div><div><dt>执行耗时</dt><dd>{{ row.executionMillis === null ? '未知' : `${row.executionMillis} ms` }}</dd></div></dl>
-        <p v-if="row.usageStatus === 'REPORTED'" class="token-receipt">输入 {{ row.inputTokens }} / 输出 {{ row.outputTokens }} / 总计 {{ row.totalTokens }} tokens</p>
-        <p v-else class="token-receipt">用量未知{{ row.usageStatus === 'INVALID' ? '：供应商用量未通过校验' : '：未取得可用回执' }}</p>
+        <p class="token-receipt">{{ tokenUsageText(row) }}</p>
         <p v-if="row.outcome === 'IN_PROGRESS'" class="running-note">尚未取得最终观测，可能仍在执行或记录中断。请查询原业务运行，不要据此重复发送。</p>
         <small>原运行 {{ row.runId }}</small>
       </article>
+      <p v-if="rows.skipped" class="usage-state" role="status">另有 {{ rows.skipped }} 条记录内容不完整，未显示。</p>
     </div>
   </details>
 </template>

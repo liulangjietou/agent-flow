@@ -45,6 +45,31 @@ class AgentExecutionTelemetryTest {
         assertThat(saved.getValue().outcome()).isEqualTo("INVALID_MODEL_OUTPUT"); assertThat(saved.getValue().totalTokens()).isEqualTo(7);
     }
 
+    @Test void reasoningOutsideOutputIsRecordedOnceInTheObservationAndMetrics() {
+        var repository = repository(); var meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        new AgentExecutionTelemetry(repository, meters, null, null).execute("tenant", "alice", AgentExecutionUsage.Kind.HANDLING, UUID.randomUUID(), Instant.now(), () -> {
+            AgentExecutionTelemetry.received("v1", "provider", "model", new OpenAiTextClient.Usage(OpenAiTextClient.UsageStatus.REPORTED, 100L, 50L, 230L, 80L, 80L));
+            AgentExecutionTelemetry.received("v1", "provider", "model", new OpenAiTextClient.Usage(OpenAiTextClient.UsageStatus.REPORTED, 120L, 40L, 160L, 10L, 0L));
+            return "result";
+        });
+        var saved = ArgumentCaptor.forClass(AgentExecutionUsage.class); verify(repository).finish(eq("tenant"), saved.capture());
+        assertThat(saved.getValue().totalTokens()).isEqualTo(390); assertThat(saved.getValue().reasoningTokens()).isEqualTo(90);
+        assertThat(saved.getValue().reasoningOutsideOutput()).isEqualTo(80);
+        // 三个方向之和等于供应商总计；已计入输出的推理不重复统计。
+        assertThat(tokens(meters, "input")).isEqualTo(220); assertThat(tokens(meters, "output")).isEqualTo(90); assertThat(tokens(meters, "reasoning")).isEqualTo(80);
+    }
+
+    private static double tokens(io.micrometer.core.instrument.MeterRegistry meters, String direction) {
+        return meters.get("agentflow.agent.tokens").tag("kind", "HANDLING").tag("direction", direction).counter().count();
+    }
+
+    @Test void recordsWrittenBeforeTheReasoningDetailRemainReadable() {
+        var json = new io.agentflow.common.JsonUtil(new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
+                .disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES));
+        var old = json.read("{\"runId\":\"" + UUID.randomUUID() + "\",\"kind\":\"SUMMARY\",\"usageStatus\":\"REPORTED\",\"inputTokens\":100,\"outputTokens\":50,\"totalTokens\":230}", AgentExecutionUsage.class);
+        assertThat(old.totalTokens()).isEqualTo(230); assertThat(old.reasoningTokens()).isNull(); assertThat(old.reasoningOutsideOutput()).isNull();
+    }
+
     @Test void observationWriteFailureDoesNotReplaceSuccessfulBusinessResult() {
         var repository = repository(); doThrow(new IllegalStateException("database unavailable")).when(repository).finish(any(), any());
         assertThat(new AgentExecutionTelemetry(repository).execute("tenant", "alice", AgentExecutionUsage.Kind.DRAFT, UUID.randomUUID(), Instant.now(), () -> "only call")).isEqualTo("only call");
