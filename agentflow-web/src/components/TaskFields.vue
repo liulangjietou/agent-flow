@@ -14,7 +14,7 @@ const editable = ref<TaskEditableFields | null>(null), values = ref<Record<strin
 const loading = ref(false), error = ref('')
 // 显示条件由服务端按拟修改的内容求值；结果返回前不能保存，否则可能漏填或带上不适用的字段。
 const previewed = ref<FormSchema | null>(null), previewing = ref(false), previewError = ref('')
-const schema = computed(() => previewed.value ?? editable.value?.formSchema ?? { schemaVersion: 1, fields: [] })
+const schema = computed<FormSchema>(() => previewed.value ?? editable.value?.formSchema ?? { schemaVersion: 1, fields: [] })
 const shown = computed(() => shownValues(schema.value, values.value))
 const cleared = computed(() => editable.value ? clearedFields(editable.value, schema.value) : [])
 const stale = computed(() => !!editable.value && editable.value.applicationVersion !== props.task.version)
