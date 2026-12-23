@@ -12,6 +12,8 @@
 
 助手运行与效果使用 `GET /api/v1/operations/agent-usage`，仅 ADMIN 可读，返回本租户聚合结果，不含人员、单据和提示词。空值表示没有样本。口径见[助手运行与效果分析](agent-insights.md)。本人最近 100 次记录仍使用 `GET /api/v1/agent-executions/usage`。
 
+企业接入状态使用 `GET /api/v1/operations/access-status`，归档影响使用 `GET /api/v1/operations/audit/retention/preview`，均仅 ADMIN 可读。本人的本地账号状态使用 `GET /api/v1/auth/local/account`。修改口令和多因素认证的接口只接受本地账号登录的会话，其他会话返回 `403 LOCAL_ACCOUNT_REQUIRED`。口径见[企业接入与账号安全](enterprise-access.md)。
+
 事件契约的 9 个后台接口支持管理员明确发布、精确版本启停和审计历史，以及流程管理员只读选择已发布版本。原始发布正文不会随新版或启停改变；写入回放返回原回执后需要重新读取当前状态。此阶段尚无可接收外部事件或推进等待节点的公开入口，具体边界见[事件契约](event-contracts.md)。
 
 ## 最小集成顺序

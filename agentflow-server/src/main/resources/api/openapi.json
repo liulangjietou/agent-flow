@@ -58875,8 +58875,8 @@
           "认证"
         ],
         "summary": "本地账号口令与 TOTP 登录",
-        "description": "独立本地账号登录，支持可选 6 位 TOTP MFA 校验与连续失败锁定。",
-        "x-access": "匿名；受演示开关与租户限制",
+        "description": "不启用企业登录时可用。启用多因素认证的账号必须提供 6 位动态码。口令错误和动态码错误都计入失败次数，达到上限后临时锁定；没有填写动态码不计入。",
+        "x-access": "匿名；启用企业登录时不可用",
         "x-idempotency": false,
         "responses": {
           "200": {
@@ -58960,7 +58960,7 @@
           "认证"
         ],
         "summary": "管理员查看本租户本地账号",
-        "description": "返回本租户已部署的通知通道元信息与员工动态收件绑定，不暴露凭据。",
+        "description": "返回本租户本地账号，不含口令和多因素密钥。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": false,
         "responses": {
@@ -59024,7 +59024,7 @@
           "认证"
         ],
         "summary": "管理员创建本地账号",
-        "description": "管理员为本租户员工配置邮箱或企微收件绑定，立即生效且不修改已入队消息的冻结摘要。",
+        "description": "在本租户创建本地账号。口令至少 10 个字符，同时包含字母和数字。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": true,
         "parameters": [
@@ -59140,7 +59140,7 @@
           "认证"
         ],
         "summary": "管理员更新本地账号启停与角色",
-        "description": "管理员为本租户员工配置邮箱或企微收件绑定，立即生效且不修改已入队消息的冻结摘要。",
+        "description": "停用账号或角色变化时，立即结束该账号的全部会话。管理员不能停用自己，也不能移除自己的 ADMIN 角色。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": true,
         "parameters": [
@@ -59254,6 +59254,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "LOCAL_ACCOUNT_SELF_RESTRICTION，或账号、角色不符合要求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -59265,7 +59275,7 @@
           "认证"
         ],
         "summary": "管理员重置本地账号口令",
-        "description": "管理员为本租户员工配置邮箱或企微收件绑定，立即生效且不修改已入队消息的冻结摘要。",
+        "description": "重置口令并立即结束该账号的全部会话。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": true,
         "parameters": [
@@ -59390,7 +59400,7 @@
           "认证"
         ],
         "summary": "当前本地用户修改自身口令",
-        "description": "响应字段为 actor；不重新返回 token。",
+        "description": "核对当前口令后修改，成功后结束本账号的全部会话。只能由本地账号登录的会话调用。",
         "x-access": "当前已登录账号",
         "x-idempotency": false,
         "responses": {
@@ -59416,6 +59426,16 @@
           },
           "204": {
             "description": "修改成功"
+          },
+          "403": {
+            "description": "LOCAL_ACCOUNT_REQUIRED：当前会话不是本地账号登录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -59437,7 +59457,7 @@
           "认证"
         ],
         "summary": "初始化 TOTP MFA 密钥",
-        "description": "响应字段为 actor；不重新返回 token。",
+        "description": "返回新的绑定密钥，只返回这一次。已经启用时拒绝，需先停用。只能由本地账号登录的会话调用。",
         "x-access": "当前已登录账号",
         "x-idempotency": false,
         "responses": {
@@ -59470,6 +59490,26 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "LOCAL_ACCOUNT_REQUIRED：当前会话不是本地账号登录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MFA_ALREADY_ENABLED：已经启用，需先停用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -59481,7 +59521,7 @@
           "认证"
         ],
         "summary": "校验动态码并启用 MFA",
-        "description": "响应字段为 actor；不重新返回 token。",
+        "description": "核对动态码后启用。只能由本地账号登录的会话调用。",
         "x-access": "当前已登录账号",
         "x-idempotency": false,
         "responses": {
@@ -59511,6 +59551,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "LOCAL_ACCOUNT_REQUIRED：当前会话不是本地账号登录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -59535,7 +59585,7 @@
           "认证"
         ],
         "summary": "关闭 MFA",
-        "description": "响应字段为 actor；不重新返回 token。",
+        "description": "核对当前口令和动态码后停用。只能由本地账号登录的会话调用。",
         "x-access": "当前已登录账号",
         "x-idempotency": false,
         "responses": {
@@ -59568,6 +59618,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "LOCAL_ACCOUNT_REQUIRED：当前会话不是本地账号登录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -59589,7 +59649,7 @@
           "认证"
         ],
         "summary": "列出本租户动态 OIDC 提供方配置",
-        "description": "返回本租户已部署的通知通道元信息与员工动态收件绑定，不暴露凭据。",
+        "description": "返回本租户保存的身份源，不含密钥原文。保存的身份源不会切换当前登录方式。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": false,
         "responses": {
@@ -59653,7 +59713,7 @@
           "认证"
         ],
         "summary": "新增或更新租户 OIDC 提供方配置",
-        "description": "管理员为本租户员工配置邮箱或企微收件绑定，立即生效且不修改已入队消息的冻结摘要。",
+        "description": "按标识新增或更新本租户保存的身份源。修改时不填密钥表示保留原密钥。保存后不会切换当前登录方式，当前登录只由部署配置决定。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": true,
         "parameters": [
@@ -59769,7 +59829,7 @@
           "认证"
         ],
         "summary": "删除租户 OIDC 提供方配置",
-        "description": "删除本租户内指定的动态收件绑定。",
+        "description": "删除本租户保存的身份源，不影响当前登录方式。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": false,
         "parameters": [
@@ -59784,24 +59844,8 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "成功",
-            "headers": {
-              "Cache-Control": {
-                "description": "禁止缓存",
-                "schema": {
-                  "type": "string",
-                  "const": "no-store"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationBindingDeleted"
-                }
-              }
-            }
+          "204": {
+            "description": "删除成功"
           },
           "400": {
             "description": "请求格式或幂等键无效",
@@ -60813,6 +60857,208 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/RevokeProcurementRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/local/account": {
+      "get": {
+        "operationId": "getOwnLocalAccount",
+        "tags": [
+          "认证"
+        ],
+        "summary": "查看本人的本地账号",
+        "description": "local 为 false 表示当前会话不是本地账号登录，此时没有 account。不含口令和多因素密钥。",
+        "x-access": "当前已登录账号",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "headers": {
+              "Cache-Control": {
+                "description": "禁止缓存",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnLocalAccount"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/operations/access-status": {
+      "get": {
+        "operationId": "getAccessStatus",
+        "tags": [
+          "运维"
+        ],
+        "summary": "查看企业接入状态",
+        "description": "汇总本地账号、多因素认证、企业登录、审计归档、模型和通知渠道的状态。只读取配置和已有记录，不登录、不调用模型、不发送消息。不含密钥、完整地址和人员。",
+        "x-access": "需要 ADMIN 角色",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "headers": {
+              "Cache-Control": {
+                "description": "禁止缓存",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessStatusReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "需要管理员角色",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/operations/audit/retention/preview": {
+      "get": {
+        "operationId": "previewAuditRetention",
+        "tags": [
+          "运维"
+        ],
+        "summary": "预览归档影响",
+        "description": "按与实际归档相同的条件统计可归档数量，不修改数据。",
+        "x-access": "需要 ADMIN 角色",
+        "x-idempotency": false,
+        "parameters": [
+          {
+            "name": "retentionDays",
+            "in": "query",
+            "required": false,
+            "description": "保留天数，不填时使用默认值",
+            "schema": {
+              "type": "integer",
+              "minimum": 30,
+              "maximum": 3650
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "headers": {
+              "Cache-Control": {
+                "description": "禁止缓存",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditRetentionPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "需要管理员角色",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "保留天数超出范围",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }
@@ -70226,7 +70472,8 @@
       "AuthOptions": {
         "type": "object",
         "required": [
-          "mode"
+          "mode",
+          "localLogin"
         ],
         "properties": {
           "mode": {
@@ -70260,6 +70507,10 @@
           "sessionRefreshUrl": {
             "type": "string",
             "description": "可选同源续期 POST 入口，仅部署启用会话续期时返回"
+          },
+          "localLogin": {
+            "type": "boolean",
+            "description": "是否可以使用本地账号登录：没有启用企业登录，且至少有一个在用的本地账号。不说明账号属于哪个租户。"
           }
         }
       },
@@ -108401,6 +108652,175 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AgentReviewStatistics"
+            }
+          }
+        }
+      },
+      "OwnLocalAccount": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "local"
+        ],
+        "properties": {
+          "local": {
+            "type": "boolean"
+          },
+          "account": {
+            "$ref": "#/components/schemas/LocalUserView"
+          }
+        }
+      },
+      "AuditRetentionPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "retentionDays",
+          "cutoffAt",
+          "eligibleCount",
+          "more"
+        ],
+        "properties": {
+          "retentionDays": {
+            "type": "integer"
+          },
+          "cutoffAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "eligibleCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "本次最多归档的数量，不超过单次上限"
+          },
+          "more": {
+            "type": "boolean",
+            "description": "超过单次上限，需要分几次执行"
+          }
+        }
+      },
+      "AccessTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "purpose",
+          "providerId",
+          "model",
+          "host"
+        ],
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "description": "用途标识，default 为全局配置"
+          },
+          "providerId": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string",
+            "description": "只含主机名"
+          }
+        }
+      },
+      "AccessStatusItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "capability",
+          "state",
+          "lastSucceededAt",
+          "lastFailedAt",
+          "message",
+          "targets"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "enum": [
+              "LOCAL_LOGIN",
+              "SECOND_FACTOR",
+              "ENTERPRISE_LOGIN",
+              "AUDIT_RETENTION",
+              "MODEL",
+              "EMAIL",
+              "ENTERPRISE_IM"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "NOT_CONFIGURED",
+              "SAVED",
+              "RUNNING",
+              "VERIFIED",
+              "FAILED"
+            ],
+            "description": "未配置；已保存但没有在运行；运行中但没有真实结果；最近一次真实结果成功；最近一次真实结果失败或配置无效"
+          },
+          "lastSucceededAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastFailedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "message": {
+            "type": "string"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessTarget"
+            }
+          }
+        }
+      },
+      "AccessStatusReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "checkedAt",
+          "activeIssuer",
+          "activeClientId",
+          "savedProviders",
+          "items"
+        ],
+        "properties": {
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "activeIssuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "当前登录实际使用的企业身份源；没有启用企业登录时为 null"
+          },
+          "activeClientId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "savedProviders": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessStatusItem"
             }
           }
         }

@@ -91,11 +91,12 @@ import type { ExpenseReturnView, ExpenseReturnQueryInput, ExpenseReturnRegisterI
 import type { AdjustmentView, AdjustmentPrepareInput, AdjustmentAuthorizeInput, AdjustmentOperationInput, AdjustmentRetireInput, AdjustmentPreparationReceipt, AdjustmentActionReceipt } from './expenseResourceAdjustment'
 import type { PartialView, PartialReceipt, PartialCreateInput, PartialOriginalInput, PartialSourceInput, PartialPrepareInput, PartialAuthorizeInput, PartialActionInput, PartialRetireInput, PartialDisputeInput } from './expensePartialAdjustment'
 import type { ExpenseArchiveView } from './expenseArchive'
+import { readAccessStatus, readAccounts, readEnrollment, readOwnAccount, readProviders, readRetention, readRetentionPreview, type LocalAccount, type OidcProviderInput, type RetentionRun } from './enterpriseAccess.js'
 import type { PlanItem, PlanDetail, PlanCreate, PlanRevise, PlanReceipt, PlanVersions, PlanCheckOptions, PlanCheckInput, PlanCheckView } from './expensePlan'
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api/v1'
 
 /** 登录方式由部署配置决定，防伪令牌只保留在内存。@author owlzhangfq@gmail.com */
-export interface AuthOptions { mode: 'DEMO' | 'OIDC' | 'UNCONFIGURED'; loginUrl?: string; csrfHeader?: string; csrfToken?: string; csrfParameter?: string; providerLogoutUrl?: string; sessionRefreshUrl?: string }
+export interface AuthOptions { mode: 'DEMO' | 'OIDC' | 'UNCONFIGURED'; localLogin?: boolean; loginUrl?: string; csrfHeader?: string; csrfToken?: string; csrfParameter?: string; providerLogoutUrl?: string; sessionRefreshUrl?: string }
 const AUTH_OPTIONS_TIMEOUT_MS = 10_000
 let authentication: AuthOptions | null = null
 let requestActor: Pick<Actor, 'tenantId' | 'userId'> | null = null
@@ -503,7 +504,16 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       TENANT_ALREADY_INITIALIZED: '当前租户已完成初始化，请重新读取原记录，不能再次创建。',
       INITIALIZATION_PERSON_CHANGED: '已有管理员人员信息已变化或已停用，请重新读取并在组织与人员中核对。',
       INITIALIZATION_CHANNEL_CHANGED: '所选通知渠道的绑定已变化或不可用，请重新读取并核对通知选择。',
-      UNAUTHENTICATED: path === '/auth/login' ? '用户名或密码错误，请重新输入。' : '登录已失效，请重新登录。',
+      LOCAL_USER_EXISTS: '用户名已存在，请更换用户名，或在账号列表中修改原账号。',
+      LOCAL_ACCOUNT_REQUIRED: '你当前不是用本地账号登录，不能修改这项设置。',
+      LOCAL_ACCOUNT_SELF_RESTRICTION: '不能停用自己的账号或移除自己的管理员角色，请由其他管理员操作。',
+      CURRENT_PASSWORD_INCORRECT: '当前口令不正确，请重新输入。',
+      ACCOUNT_LOCKED: '连续输错次数过多，账号已临时锁定，请稍后再试。',
+      MFA_CODE_REQUIRED: '此账号已启用多因素认证，请输入验证器中的动态码。',
+      MFA_CODE_INVALID: '动态码不正确或已过期，请输入验证器当前显示的 6 位数字。如果一直失败，请核对设备时间。',
+      MFA_ALREADY_ENABLED: '多因素认证已经启用。更换验证器时，请先停用再重新绑定。',
+      INVALID_OIDC_PROVIDER: '身份源配置无效，请核对标识、https 地址、客户端标识和密钥。',
+      UNAUTHENTICATED: path === '/auth/login' || path === '/auth/local/login' ? '用户名或密码错误，请重新输入。' : '登录已失效，请重新登录。',
       FORM_VALIDATION_FAILED: '部分表单字段未通过校验，请按提示修改。',
       INVALID_RISK_POLICY: '风险规则配置无效，请核对唯一标识、公开说明、等级和条件。',
       INVALID_SUBMISSION_RISK: '风险规则的标识、公开说明或等级不合法。',
@@ -690,6 +700,15 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
 })
 function write<T>(path: string, method: WriteRequest['method'], label: string, body?: unknown) {
   return writeRequests.run<T>({ path, method, label, body: body === undefined ? undefined : JSON.stringify(body) })
+}
+
+/** 含口令或密钥的写入不保留请求正文，结果未知时重新读取核对，不提供原样重放。 */
+async function writeSecret(path: string, method: WriteRequest['method'], body: unknown) {
+  try { return await request<unknown>(path, { method, body: JSON.stringify(body), headers: { 'Idempotency-Key': crypto.randomUUID() } }) }
+  catch (error) {
+    if ((error as ApiError).status !== 0) throw error
+    throw { ...error as ApiError, message: '连接中断，结果尚未确认。请重新读取并核对，再决定是否重新操作。' } satisfies ApiError
+  }
 }
 
 export const api = {
@@ -1035,6 +1054,22 @@ export const api = {
     return request('/system/initialization', { signal, cache: 'no-store' }).then(value => readInitializationState(value, actor))
   },
   initializeTenant: (input: InitializationRequest) => write<InitializationReceipt>('/system/initialization', 'POST', '初始化工作区', input),
+  accessStatus: (signal: AbortSignal) => request('/operations/access-status', { signal, cache: 'no-store' }).then(readAccessStatus),
+  localAccounts: (signal: AbortSignal) => request('/auth/local-users', { signal, cache: 'no-store' }).then(readAccounts),
+  createLocalAccount: (body: { username: string; displayName: string; password: string; roles: string[] }) => writeSecret('/auth/local-users', 'POST', body),
+  updateLocalAccount: (id: string, body: { enabled: boolean; roles: string[]; expectedVersion: number }) => write<LocalAccount>('/auth/local-users/' + encodeURIComponent(id), 'PATCH', '修改成员账号', body),
+  resetLocalPassword: (id: string, body: { newPassword: string; expectedVersion: number }) => writeSecret('/auth/local-users/' + encodeURIComponent(id) + '/reset-password', 'POST', body),
+  ownAccount: (signal: AbortSignal) => request('/auth/local/account', { signal, cache: 'no-store' }).then(readOwnAccount),
+  changeOwnPassword: (body: { currentPassword: string; newPassword: string }) => request<void>('/auth/local/password', { method: 'POST', body: JSON.stringify(body) }),
+  enrollMfa: () => request('/auth/local/mfa/enroll', { method: 'POST', cache: 'no-store' }).then(readEnrollment),
+  enableMfa: (totpCode: string) => request('/auth/local/mfa/enable', { method: 'POST', body: JSON.stringify({ totpCode }) }).then(value => readAccounts([value])[0]!),
+  disableMfa: (body: { currentPassword: string; totpCode: string }) => request('/auth/local/mfa/disable', { method: 'POST', body: JSON.stringify(body) }).then(value => readAccounts([value])[0]!),
+  oidcProviders: (signal: AbortSignal) => request('/auth/oidc-providers', { signal, cache: 'no-store' }).then(readProviders),
+  saveOidcProvider: (body: OidcProviderInput) => writeSecret('/auth/oidc-providers', 'PUT', body),
+  deleteOidcProvider: (id: string) => request<void>('/auth/oidc-providers/' + encodeURIComponent(id), { method: 'DELETE' }),
+  auditRetention: (signal: AbortSignal) => request('/operations/audit/retention', { signal, cache: 'no-store' }).then(readRetention),
+  previewRetention: (retentionDays: number) => request('/operations/audit/retention/preview?retentionDays=' + retentionDays, { cache: 'no-store' }).then(readRetentionPreview),
+  runRetention: (retentionDays: number) => write<RetentionRun>('/operations/audit/retention/run', 'POST', '归档超过保留期的审计记录', { retentionDays }),
   systemChecks: (signal: AbortSignal) => request<SystemCheckReport>('/system/checks', { signal }),
   applicationTimeline: (id: string, query: HistoryQuery = {}) => request<HistoryPage>('/applications/' + encodeURIComponent(id) + '/timeline' + historyQuery(query)),
   serviceTaskRuntime: (id: string, round: number, afterId: string | undefined, signal: AbortSignal) => request<ServiceTaskRuntimeView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/service-tasks` + historyQuery({ limit: 25, afterId }), { signal, cache: 'no-store' }).then(value => readServiceTaskRuntime(value, id, round, afterId)),
@@ -1052,6 +1087,7 @@ export const api = {
   commentMentionOptions: (id: string, query: CommentMentionFilter, signal: AbortSignal) => request<CommentMentionPage>('/applications/' + encodeURIComponent(id) + '/comments/mention-options' + historyQuery(query), { signal, cache: 'no-store' }).then(value => readCommentMentionPage(value, id, query)),
   addApplicationComment: (id: string, body: CommentDraft) => write<ApplicationComment>('/applications/' + encodeURIComponent(id) + '/comments', 'POST', '追加申请评论', body),
   applicationAudit: (id: string, query: HistoryQuery = {}) => request<HistoryPage>('/applications/' + encodeURIComponent(id) + '/audit' + historyQuery(query)),
+  localLogin: (body: { tenantId: string; username: string; password: string; totpCode?: string }) => request<{ token: string; user: Actor }>('/auth/local/login', { method: 'POST', body: JSON.stringify(body) }),
   login: (body: { tenantId: string; username: string; password: string }) => request<{ token: string; user: Actor }>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   me: () => request<{ actor: Actor }>('/auth/me'),
   refreshSession: async () => {

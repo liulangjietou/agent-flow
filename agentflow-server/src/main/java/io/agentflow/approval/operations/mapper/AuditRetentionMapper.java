@@ -51,4 +51,7 @@ public interface AuditRetentionMapper {
 
     /** 统计指定租户已归档审计总数。 */
     List<SqlRow> countArchived(@Param("tenantId") String tenantId);
+
+    /** 与归档使用同一组条件，统计到 limit 为止。 */
+    int countExpired(@Param("tenantId") String tenantId, @Param("cutoff") Timestamp cutoff, @Param("limit") int limit);
 }

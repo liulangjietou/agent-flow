@@ -93,4 +93,7 @@ public interface LocalIdentityMapper {
             @Param("tenantId") String tenantId,
             @Param("username") String username,
             @Param("revokedAt") Timestamp revokedAt);
+
+    /** 是否存在在用账号；只返回标识，不区分租户，也不对外说明属于谁。 */
+    List<String> findAnyEnabled();
 }

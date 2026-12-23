@@ -12,6 +12,7 @@ import { isWorkspacePage, workspacePageLabel, type WorkspacePage as Page } from 
 import { DesignerValidation } from './designerValidation'
 import TaskActions from './components/TaskActions.vue'
 import type { CountersignInput, CountersignView } from './countersignMembership'
+import { totpDigits } from './enterpriseAccess'
 import LoginView from './views/LoginView.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { procurementDrafts, type ProcurementReceipt } from './procurementPayment'
@@ -99,6 +100,8 @@ const PortableTemplate = defineAsyncComponent(() => import('./components/Portabl
 const SystemChecks = defineAsyncComponent(() => import('./components/SystemChecks.vue'))
 const FirstWorkflow = defineAsyncComponent(() => import('./components/FirstWorkflow.vue'))
 const OrganizationDirectory = defineAsyncComponent(() => import('./components/OrganizationDirectory.vue'))
+const AccountSecurity = defineAsyncComponent(() => import('./components/AccountSecurity.vue'))
+const EnterpriseAccess = defineAsyncComponent(() => import('./components/EnterpriseAccess.vue'))
 const MyApprovalProxies = defineAsyncComponent(() => import('./components/MyApprovalProxies.vue'))
 const ApprovalProxyManager = defineAsyncComponent(() => import('./components/ApprovalProxyManager.vue'))
 const BusinessCalendars = defineAsyncComponent(() => import('./components/BusinessCalendars.vue'))
@@ -173,6 +176,7 @@ let logoutActorScope = ''
 let providerNavigation = false
 const username = ref('')
 const password = ref('')
+const localAccount = ref(false), totpCode = ref('')
 const tenantId = ref('demo')
 const actor = ref<Actor | null>(null)
 const actorScope = computed(() => actor.value ? JSON.stringify([actor.value.tenantId, actor.value.userId]) : '')
@@ -560,10 +564,11 @@ function clearDesigner() {
   resetEditor(); savedSnapshot.value = snapshot()
 }
 async function login() {
-  if (busy.value || authOptions.value?.mode !== 'DEMO') return
+  const local = !!authOptions.value?.localLogin && (authOptions.value.mode === 'UNCONFIGURED' || authOptions.value.mode === 'DEMO' && localAccount.value)
+  if (busy.value || !local && authOptions.value?.mode !== 'DEMO') return
   if (!username.value.trim() || !password.value) { notice.value = '请输入用户名和密码'; return }
   busy.value = true
-  try { const result = await api.login({ tenantId: tenantId.value.trim(), username: username.value.trim(), password: password.value }); localStorage.setItem('agentflow.token', result.token); actor.value = result.user; bindAuthenticationActor(result.user); loggedIn.value = true; password.value = ''; notice.value = '已进入工作空间'; page.value = landingPage(); await refreshWorkspace(true) }
+  try { const credentials = { tenantId: tenantId.value.trim(), username: username.value.trim(), password: password.value }, code = totpDigits(totpCode.value); const result = await (local ? api.localLogin({ ...credentials, ...(code ? { totpCode: code } : {}) }) : api.login(credentials)); localStorage.setItem('agentflow.token', result.token); actor.value = result.user; bindAuthenticationActor(result.user); loggedIn.value = true; password.value = ''; totpCode.value = ''; notice.value = '已进入工作空间'; page.value = landingPage(); await refreshWorkspace(true) }
   catch (error) { notice.value = errorMessage(error) }
   finally { busy.value = false }
 }
@@ -613,6 +618,11 @@ async function logout(scope: 'local' | 'provider' = 'local') {
     sessionExpired.value = false
     await loadAuthentication(false)
   }, () => !busy.value && !pendingWrites.value.some(operation => operation.sending))
+}
+/** 改口令后服务端已结束全部会话，本页同步退出。 */
+async function passwordChanged() {
+  await logout()
+  notice.value = loggedIn.value ? '口令已修改，当前登录已失效。请保存页面内容后重新登录。' : '口令已修改，请用新口令重新登录。'
 }
 /** 打开摘要时取得最新任务版本，旧列表不能直接产生审批命令。 */
 async function selectTask(item: { taskId: string }, initialTab: 'detail' | 'assist' = 'detail') {
@@ -1719,7 +1729,7 @@ async function loadAuthentication(restore = true) {
   authLoading.value = true
   try {
     authOptions.value = await api.authOptions()
-    if (authOptions.value.mode !== 'DEMO') localStorage.removeItem('agentflow.token')
+    if (authOptions.value.mode !== 'DEMO' && !authOptions.value.localLogin) localStorage.removeItem('agentflow.token')
     if (!restore || (authOptions.value.mode !== 'OIDC' && !localStorage.getItem('agentflow.token'))) return
     const result = await api.me()
     actor.value = result.actor; bindAuthenticationActor(result.actor)
@@ -1789,7 +1799,7 @@ onUnmounted(() => { stopRouteGuard(); sessionKeeper.stop(); workspaceEvents.disc
 
 <template>
   <div class="app" :inert="confirmationOpen || publicationOpen || logoutOpen" @keydown="keyHandler">
-    <LoginView v-if="!loggedIn" v-model:tenant-id="tenantId" v-model:username="username" v-model:password="password" :auth-loading="authLoading" :auth-options="authOptions" :busy="busy" :notice="notice" @login="login" @enterprise-login="enterpriseLogin" @retry="loadAuthentication()" />
+    <LoginView v-if="!loggedIn" v-model:tenant-id="tenantId" v-model:username="username" v-model:password="password" :auth-loading="authLoading" :auth-options="authOptions" :busy="busy" :notice="notice" v-model:local-account="localAccount" v-model:totp-code="totpCode" @login="login" @enterprise-login="enterpriseLogin" @retry="loadAuthentication()" />
     <template v-else>
       <a class="skip-link" href="#workspace-content">跳至工作区</a>
       <main id="workspace-content" ref="workspace" class="main" tabindex="-1">
@@ -1858,6 +1868,8 @@ onUnmounted(() => { stopRouteGuard(); sessionKeeper.stop(); workspaceEvents.disc
         <MyApprovalProxies v-else-if="page === 'my-proxies'" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />
         <ApprovalProxyManager v-else-if="page === 'proxies' && canInspectSystem" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />
         <BusinessCalendars v-else-if="page === 'calendars' && canInspectSystem" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />
+        <AccountSecurity v-else-if="page === 'account'" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" @password-changed="passwordChanged" />
+        <EnterpriseAccess v-else-if="page === 'access' && canInspectSystem" :key="actorScope" :scope-key="actorScope" :username="username" :refresh-version="templateRefresh" :locked="busy || writesBlocked" @open="openPage" />
         <SystemChecks v-else-if="page === 'system' && canInspectSystem" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" @templates="page = 'templates'" @import="page = 'transfer'" @designer="page = 'designer'" />
         <section v-else-if="page === 'designer'" class="designer-page" @compositionstart="composing = true" @compositionend="composing = false">
           <div class="designer-heading"><div><p class="eyebrow">PROCESS DEFINITION / {{ statusLabel(definitionStatus) }} {{ definitionVersion ? `V${definitionVersion}` : '' }}</p><h2>{{ definitionName }} <span v-if="dirty && !readonlyDefinition" class="draft-dot"></span></h2><p class="subhead">{{ readonlyDefinition ? '已发布定义只读；复制为新草稿后可继续编辑。' : !definitionId ? '尚未保存草稿。' : dirty ? '有未保存的修改；发布时会先保存当前内容。' : '当前草稿已保存。' }}</p></div></div><div class="designer-toolbar" aria-label="流程设计操作"><span class="toolbar-context">{{ readonlyDefinition ? '已发布版本' + (definitionStartEnabled === false ? ' · 已停用' : definitionStartEnabled === undefined ? ' · 发起状态待刷新' : ' · 允许新发起') : !definitionId ? '尚未保存草稿' : dirty ? '有未保存修改' : '草稿已保存' }}</span><div class="designer-actions"><button class="secondary" :disabled="editorLocked || !history.length" aria-label="撤销" @click="undo">↶</button><button class="secondary" :disabled="editorLocked || !future.length" aria-label="重做" @click="redo">↷</button><button class="secondary" :disabled="busy || writesBlocked" @click="validate">校验流程</button><button v-if="canManageDefinitions" class="secondary" :disabled="busy || writesBlocked" :aria-expanded="simulationOpen" @click="openSimulation">{{ simulationOpen ? '收起模拟' : '模拟运行' }}</button><button v-if="canManageDefinitions" class="secondary" :disabled="busy || writesBlocked" :aria-expanded="comparisonOpen" @click="openComparison">{{ comparisonOpen ? '收起比较' : '版本比较' }}</button><template v-if="canManageDefinitions"><button v-if="readonlyDefinition" class="primary" :disabled="busy || writesBlocked" @click="newDefinition(true)">复制为新草稿</button><template v-else><button class="secondary" :disabled="busy || writesBlocked || draftConflict" @click="saveDraft">保存草稿</button><button class="primary" :disabled="busy || writesBlocked || draftConflict" @click="openPublication">{{ busy ? '处理中…' : '保存并发布 ↗' }}</button></template></template></div></div>

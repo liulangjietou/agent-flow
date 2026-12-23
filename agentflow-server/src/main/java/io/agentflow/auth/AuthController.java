@@ -9,11 +9,14 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import io.agentflow.common.CurrentActor;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.ResponseEntity;
 import io.agentflow.common.ErrorCode;
 import io.agentflow.common.DomainException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -26,6 +29,7 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {
+    private static final Logger LOG = LoggerFactory.getLogger(AuthController.class);
     private final AuthService authService;
     private final CurrentActor currentActor;
     private final OidcProperties oidc;
@@ -58,7 +62,18 @@ public class AuthController {
                 csrf == null ? null : csrf.getHeaderName(), csrf == null ? null : csrf.getToken(),
                 csrf == null ? null : csrf.getParameterName(),
                 oidc.enabled() && OidcProviderLogoutFilter.available(clients.getIfAvailable()) ? OidcProviderLogoutFilter.PATH : null,
-                refresher.getIfAvailable() == null ? null : OidcSessionRefresher.PATH);
+                refresher.getIfAvailable() == null ? null : OidcSessionRefresher.PATH, localLogin());
+    }
+
+    /** 企业登录启用后只认企业会话，本地令牌不会被接受，因此不提供本地入口。 */
+    private boolean localLogin() {
+        if (oidc.enabled() || localIdentity == null) return false;
+        try { return localIdentity.available(); }
+        catch (DataAccessException unavailable) {
+            // 账号存储不可读时本地登录同样不可用，其他入口仍需正常返回。
+            LOG.error("Local account availability is unreadable, errorCode={}", "AUTHENTICATION_UNAVAILABLE", unavailable);
+            return false;
+        }
     }
 
     /** 登录。 */
@@ -109,5 +124,5 @@ public class AuthController {
      * @author owlzhangfq@gmail.com
      */
     public record AuthOptions(String mode, String loginUrl, String csrfHeader, String csrfToken,
-                              String csrfParameter, String providerLogoutUrl, String sessionRefreshUrl) { }
+                              String csrfParameter, String providerLogoutUrl, String sessionRefreshUrl, boolean localLogin) { }
 }

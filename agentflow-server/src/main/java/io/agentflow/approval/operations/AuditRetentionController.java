@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -36,6 +37,12 @@ public class AuditRetentionController {
     public ResponseEntity<AuditRetentionService.RetentionStatus> status() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(service.status(currentActor.actor()));
+    }
+
+    /** 归档前查看按指定保留天数会归档多少条。 */
+    @GetMapping("/preview")
+    public ResponseEntity<AuditRetentionService.Preview> preview(@RequestParam(required = false) Integer retentionDays) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.preview(currentActor.actor(), retentionDays));
     }
 
     /** 手动触发一次当前租户超期审计分批归档。 */

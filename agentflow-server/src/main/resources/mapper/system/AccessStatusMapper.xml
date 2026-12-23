@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.agentflow.system.mapper.AccessStatusMapper">
+    <select id="accounts" resultType="io.agentflow.mybatis.SqlRow" timeout="3">
+        SELECT COUNT(*) AS total,
+               COALESCE(SUM(CASE WHEN enabled THEN 1 ELSE 0 END),0) AS enabled_count,
+               COALESCE(SUM(CASE WHEN enabled AND mfa_enabled THEN 1 ELSE 0 END),0) AS mfa_count
+        FROM local_user_account WHERE tenant_id=#{tenantId}
+    </select>
+    <select id="lastLocalLogin" resultType="java.sql.Timestamp" timeout="3">
+        SELECT MAX(created_at) FROM local_auth_session WHERE tenant_id=#{tenantId}
+    </select>
+    <select id="savedProviders" resultType="int" timeout="3">
+        SELECT COUNT(*) FROM tenant_oidc_provider WHERE tenant_id=#{tenantId}
+    </select>
+    <select id="deliveries" resultType="io.agentflow.mybatis.SqlRow" timeout="10">
+        SELECT channel, status, MAX(updated_at) AS latest_at FROM notification_dispatch
+        WHERE tenant_id=#{tenantId} GROUP BY channel, status
+    </select>
+    <select id="recentRuns" resultType="String" timeout="3">
+        SELECT state_json FROM agent_execution_usage WHERE tenant_id=#{tenantId}
+        ORDER BY recorded_at DESC, run_id DESC LIMIT #{limit}
+    </select>
+    <select id="lastRetentionRun" resultType="java.sql.Timestamp" timeout="3">
+        SELECT MAX(executed_at) FROM audit_retention_run WHERE tenant_id=#{tenantId}
+    </select>
+</mapper>

@@ -1,16 +1,21 @@
 <script setup lang="ts">
 import WorkspaceIcon from '../components/WorkspaceIcon.vue'
+import { computed } from 'vue'
 import type { AuthOptions } from '../api'
 
 /**
  * 登录页：只负责展示与收集输入，登录、恢复会话等流程仍由 App 统一编排。
  * @author owlzhangfq@gmail.com
  */
-defineProps<{ authLoading: boolean; authOptions: AuthOptions | null; busy: boolean; notice: string }>()
+const props = defineProps<{ authLoading: boolean; authOptions: AuthOptions | null; busy: boolean; notice: string }>()
 const emit = defineEmits<{ login: []; 'enterprise-login': []; retry: [] }>()
 const tenantId = defineModel<string>('tenantId', { required: true })
 const username = defineModel<string>('username', { required: true })
 const password = defineModel<string>('password', { required: true })
+const localAccount = defineModel<boolean>('localAccount', { required: true })
+const totpCode = defineModel<string>('totpCode', { required: true })
+/** 是否提供本地账号由服务端声明；没有演示登录时直接使用本地账号。 */
+const usesLocal = computed(() => !!props.authOptions?.localLogin && (props.authOptions.mode === 'UNCONFIGURED' || props.authOptions.mode === 'DEMO' && localAccount.value))
 </script>
 
 <template>
@@ -31,12 +36,21 @@ const password = defineModel<string>('password', { required: true })
         <h2 id="login-title">登录工作空间</h2>
         <p class="login-intro">继续处理你的申请与审批。</p>
         <p v-if="authLoading" role="status">正在读取登录配置…</p>
+        <template v-else-if="usesLocal">
+          <label>租户空间<input v-model="tenantId" autocomplete="organization" /></label>
+          <label>用户名<input v-model="username" autocomplete="username" /></label>
+          <label>密码<input v-model="password" autocomplete="current-password" type="password" placeholder="请输入密码" /></label>
+          <label>动态码<input v-model="totpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="16" placeholder="启用多因素认证后填写" /></label>
+          <button class="primary wide" :disabled="busy" :aria-busy="busy">{{ busy ? '正在登录…' : '使用本地账号登录' }}<WorkspaceIcon v-if="!busy" name="arrow" /></button>
+          <button v-if="authOptions?.mode === 'DEMO'" type="button" class="quiet" :disabled="busy" @click="localAccount = false">改用演示账号</button>
+        </template>
         <template v-else-if="authOptions?.mode === 'DEMO'">
           <label>租户空间<input v-model="tenantId" autocomplete="organization" placeholder="demo" /></label>
           <label>用户名<input v-model="username" autocomplete="username" placeholder="admin" /></label>
           <label>密码<input v-model="password" autocomplete="current-password" type="password" placeholder="请输入密码" /></label>
           <button class="primary wide" :disabled="busy" :aria-busy="busy">{{ busy ? '正在登录…' : '进入工作台' }}<WorkspaceIcon v-if="!busy" name="arrow" /></button>
           <details class="login-demo"><summary>查看演示账号</summary><p>租户 demo；账号 admin / manager / finance / cashier / alice，密码 demo。</p></details>
+          <button v-if="authOptions.localLogin" type="button" class="quiet" :disabled="busy" @click="localAccount = true">使用本地账号登录</button>
         </template>
         <template v-else-if="authOptions?.mode === 'OIDC'">
           <p class="login-copy">使用企业账号登录，租户空间和权限由管理员分配。</p>
