@@ -62,7 +62,7 @@ import type { AssigneeOption } from './definitionAssignees'
 import type { FormAssigneeOption } from './formAssignees'
 import type { ApiDocument } from './apiReference'
 import { PendingWrites, type WriteRequest } from './pendingWrites.js'
-import { validateTaskAssignmentReceipt } from './taskActions.js'
+import { validateTaskActionReceipt, type TaskActionReceipt } from './taskActions.js'
 import { validateTaskFieldsReceipt, type TaskFieldsInput, type TaskFieldsReceipt } from './taskFields.js'
 import { validateTaskRoutingReceipt, type TaskAppendInput, type TaskReturnInput, type TaskRoutingReceipt } from './taskRouting.js'
 import { validateCountersignReceipt, type CountersignInput, type CountersignReceipt, type CountersignView } from './countersignMembership.js'
@@ -659,7 +659,7 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
   const comment = /^\/applications\/([^/?]+)\/comments$/.exec(operation.path)
   if (comment) validateCommentReceipt(result, decodeURIComponent(comment[1]!), JSON.parse(operation.body!) as CommentDraft)
   const taskAction = /^\/tasks\/([^/?]+)\/actions$/.exec(operation.path)
-  if (taskAction) validateTaskAssignmentReceipt(result, decodeURIComponent(taskAction[1]!), JSON.parse(operation.body!) as TaskActionInput)
+  if (taskAction) validateTaskActionReceipt(result, decodeURIComponent(taskAction[1]!), JSON.parse(operation.body!) as TaskActionInput)
   if (/^\/expense-reports\/[^/?]+\/handling-tasks(?:\/[^/?]+\/(close|inspect))?$/.test(operation.path)) validateHandlingReceipt(result, operation.path, operation.body!)
   if (/\/handling-tasks\/[^/?]+\/agent(?:\/(resume|cancel))?$/.test(operation.path)) validateAgentMutation(result, operation.path, operation.body!)
   if (/\/handling-tasks\/[^/?]+\/reads\/[^/?]+\/resume$/.test(operation.path)) validateReadRecovery(result, operation.path)
@@ -1114,7 +1114,7 @@ export const api = {
   appendApprover: (taskId: string, body: TaskAppendInput) => write<TaskRoutingReceipt>(`/tasks/${encodeURIComponent(taskId)}/additional-approver`, 'POST', '同意并追加审批人', body),
   taskCountersignMembers: (taskId: string, signal: AbortSignal) => request<CountersignView>(`/tasks/${encodeURIComponent(taskId)}/countersign-members`, { signal, cache: 'no-store' }),
   changeCountersignMembers: (taskId: string, body: CountersignInput) => write<CountersignReceipt>(`/tasks/${encodeURIComponent(taskId)}/countersign-changes`, 'POST', body.action === 'ADD' ? '增加必要会签人' : '移除未决会签任务', body),
-  taskAction: (taskId: string, body: TaskActionInput) => write<{ taskId: string; action: string; applicationStatus: string; version: number }>(`/tasks/${encodeURIComponent(taskId)}/actions`, 'POST', '处理审批任务', body),
+  taskAction: (taskId: string, body: TaskActionInput) => write<TaskActionReceipt>(`/tasks/${encodeURIComponent(taskId)}/actions`, 'POST', '处理审批任务', body),
   searchAudit: (filters: AuditSearchFilters, signal: AbortSignal) => request<AuditSearchPage>('/operations/audit' + historyQuery(filters), { signal }),
   searchApplications: (filters: ApplicationSearchFilters, signal: AbortSignal) => request<ApplicationSearchPage>('/operations/applications' + historyQuery(filters), { signal }),
   searchVisibleApplications: (filters: ApplicationSearchFilters, signal: AbortSignal) => request<ApplicationSearchPage>('/applications/search' + historyQuery(filters), { signal }),

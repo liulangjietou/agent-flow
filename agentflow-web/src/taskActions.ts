@@ -1,4 +1,6 @@
 import type { Task, TaskAction, TaskActionInput } from './api'
+/** 服务端确认的任务动作结果。@author owlzhangfq@gmail.com */
+export interface TaskActionReceipt { taskId: string; action: TaskAction; applicationStatus: string; version: number; auditEventId: string }
 /** 外部业务面板仅预填退回意见，仍由当前待办明确确认。 */
 export interface TaskReturnDraft { scopeKey: string; taskId: string; expectedVersion: number; comment: string }
 
@@ -28,12 +30,27 @@ export function selectedApprovalProxy(authority: Pick<Task, 'canActDirectly' | '
   return option
 }
 
-/** 领取与释放只增加一个版本；回执无法绑定原命令时保留原幂等键供用户恢复。 */
-export function validateTaskAssignmentReceipt(value: unknown, taskId: string, input: TaskActionInput) {
-  if (input.action !== 'CLAIM' && input.action !== 'RELEASE') return
-  const receipt = value as { taskId?: string; action?: string; applicationStatus?: string; version?: number } | null
-  if (!receipt || receipt.taskId !== taskId || receipt.action !== input.action
-      || receipt.applicationStatus !== 'IN_APPROVAL' || receipt.version !== input.expectedVersion + 1) {
+/** 每种动作可能的申请状态，以及对应的版本增量是固定值还是下限。 */
+interface ReceiptRule { status: string; increment: number; atLeast?: boolean }
+const progressed: ReceiptRule[] = [{ status: 'IN_APPROVAL', increment: 1 }]
+const receiptRules: Record<TaskAction, ReceiptRule[]> = {
+  CLAIM: progressed, RELEASE: progressed, TRANSFER: progressed, DELEGATE: progressed, RESOLVE: progressed,
+  // 批准后可能连带自动通过重复审批或预算复核，每一步都增加版本；整轮完成还要再加一次。
+  APPROVE: [{ status: 'IN_APPROVAL', increment: 1, atLeast: true }, { status: 'APPROVED', increment: 2, atLeast: true }],
+  // 会签反对票尚未决定结果时，申请仍在审批。
+  REJECT: [{ status: 'REJECTED', increment: 1 }, ...progressed],
+  RETURN: [{ status: 'RETURNED', increment: 1 }]
+}
+
+/** 回执必须能对应原任务、原动作及其合法结果；否则结果未知，保留原幂等键供用户恢复。 */
+export function validateTaskActionReceipt(value: unknown, taskId: string, input: TaskActionInput) {
+  const receipt = (value ?? {}) as Partial<TaskActionReceipt>
+  const version = receipt.version, audited = typeof receipt.auditEventId === 'string' && receipt.auditEventId.length > 0
+  const matched = Number.isSafeInteger(version) && receiptRules[input.action]?.some(rule => {
+    const increment = version! - input.expectedVersion
+    return receipt.applicationStatus === rule.status && (rule.atLeast ? increment >= rule.increment : increment === rule.increment)
+  })
+  if (receipt.taskId !== taskId || receipt.action !== input.action || !audited || !matched) {
     throw { status: 0, code: 'RESPONSE_UNREADABLE', message: '任务办理回执未能核实，请恢复上次操作确认结果。' }
   }
 }
