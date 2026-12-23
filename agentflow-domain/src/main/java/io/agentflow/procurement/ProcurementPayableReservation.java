@@ -32,7 +32,7 @@ public record ProcurementPayableReservation(UUID id, Source source, long version
         return new ProcurementPayableReservation(id, new Source(request.tenantId(), request.id(), request.applicationId(), request.employeeId(), request.version(), request.currentRound()), 1, now, null, null);
     }
 
-    /** 应用服务核对原申请确已重提、拒绝或作废后，领域追加单次释放事实。 */
+    /** 应用服务核对原申请确已重提、拒绝、作废或由财务撤销后，领域追加单次释放事实。 */
     public ProcurementPayableReservation release(ReleaseReason reason, String actor, Instant now) {
         if (!held()) throw new DomainException(ErrorCode.PROCUREMENT_RESERVATION_RELEASED, "Original payable reservation is already released");
         return new ProcurementPayableReservation(id, source, 2, heldAt, new Release(reason, actor, now), null);
@@ -94,10 +94,10 @@ public record ProcurementPayableReservation(UUID id, Source source, long version
     }
 
     /**
-     * 目前仅允许未付款申请的生命周期释放，批准后不会因普通查询自动释放。
+     * 只允许未付款申请的生命周期释放；批准后仅财务在付款授权前撤销才释放，普通查询不会释放。
      * @author owlzhangfq@gmail.com
      */
-    public enum ReleaseReason { RESUBMITTED, REJECTED, CANCELLED }
+    public enum ReleaseReason { RESUBMITTED, REJECTED, CANCELLED, REVOKED }
 
     /**
      * 原占用的具名释放事实，与后继占用或审批终止同事务保存。

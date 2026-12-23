@@ -192,6 +192,26 @@ class ProcurementPersistenceTest {
         assertThat(reservations.active(tenant, next.id())).isPresent();
     }
 
+    @Test void revokedApplicationReleasesItsHoldAndEarlierReleaseRecordsStayReadable() {
+        var cancelled = create(); freeze(cancelled); tx.executeWithoutResult(status -> hold(cancelled));
+        stop(cancelled, "CANCELLED"); assertThat(releaseReason(cancelled)).isEqualTo("CANCELLED");
+        var revoked = create(); freeze(revoked); tx.executeWithoutResult(status -> hold(revoked));
+        var original = reservations.active(tenant, revoked.id()).orElseThrow();
+        stop(revoked, "REVOKED");
+        assertThat(reservations.active(tenant, revoked.id())).isEmpty(); assertThat(releaseReason(revoked)).isEqualTo("REVOKED");
+        assertThat(reservations.history(tenant, revoked.id()).get(0).source()).isEqualTo(original.source());
+        assertThat(releaseReason(cancelled)).isEqualTo("CANCELLED");
+    }
+
+    private void stop(ProcurementPaymentRequest request, String state) {
+        jdbc.update("UPDATE approval_application SET status=? WHERE tenant_id=? AND id=?", state, tenant, request.applicationId().toString());
+        tx.executeWithoutResult(status -> reservationService.releaseStopped(applications.findById(tenant, request.applicationId()).orElseThrow(), "finance", NOW.plusSeconds(3)));
+    }
+
+    private String releaseReason(ProcurementPaymentRequest request) {
+        return reservations.history(tenant, request.id()).get(0).release().reason().name();
+    }
+
     @Test void failedResubmissionRestoresOldHoldAndEntireFinancialRevision() {
         var first = create(); freeze(first); tx.executeWithoutResult(status -> hold(first)); var before = requests.find(tenant, first.id()).orElseThrow().state();
         var other = create(); other.revise(1, new ProcurementPaymentContent(entity, "采购付款", "另笔应付", "supplier", "other-payable", money("70")));
