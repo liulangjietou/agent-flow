@@ -16,6 +16,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.flowable.engine.TaskService;
 import org.flowable.task.api.Task;
 import org.junit.jupiter.api.Test;
@@ -111,8 +114,105 @@ class TaskFieldIntegrationTest {
         fill(other, "admin", id, Map.of("approved", "60"), 422, "TASK_FIELD_NOT_EDITABLE");
     }
 
-    private String submit(String rule, Map<String, String> extra) throws Exception {
-        var editable = Map.of("review", FieldVisibility.EDITABLE);
+    @Test
+    void agreedContentStaysFrozenForAppendedApproversAndKeepsTheOriginalRoute() throws Exception {
+        String id = submit("user:finance", Map.of());
+        Task task = task(id);
+        String key = UUID.randomUUID().toString();
+        var body = Map.of("expectedVersion", version(id), "values", Map.of("approved", "5000"));
+        var saved = post("/tasks/" + task.getId() + "/fields", "finance", key, body, 200);
+        append(task, id, "finance", "alice");
+        var before = application(id);
+        assertThat(get("/tasks/" + task.getId() + "/fields", "alice", 200).path("formSchema").path("fields")).isEmpty();
+        fill(task, "alice", id, Map.of("approved", "80"), 422, "TASK_FIELD_NOT_EDITABLE");
+        // 原填写请求的回放只返回旧回执，不产生第二次修改。
+        assertThat(post("/tasks/" + task.getId() + "/fields", "finance", key, body, 200)).isEqualTo(saved);
+        assertUnchanged(id, before, task);
+        act(id, "alice", "APPROVE");
+        assertThat(application(id).path("status").asText()).isEqualTo("IN_APPROVAL");
+        assertThat(task(id).getTaskDefinitionKey()).isEqualTo("large");
+    }
+
+    @Test
+    void repeatedAppendAndTransferDoNotRestoreEditing() throws Exception {
+        String id = submit("user:finance", Map.of());
+        Task task = task(id);
+        fill(task, "finance", id, Map.of("approved", "5000"), 200, null);
+        append(task, id, "finance", "alice");
+        append(task, id, "alice", "bob");
+        var before = application(id);
+        fill(task, "bob", id, Map.of("approved", "80"), 422, "TASK_FIELD_NOT_EDITABLE");
+        assertUnchanged(id, before, task);
+        post("/tasks/" + task.getId() + "/actions", "bob", UUID.randomUUID().toString(),
+                Map.of("action", "TRANSFER", "targetUser", "admin", "expectedVersion", version(id)), 200);
+        before = application(id);
+        assertThat(get("/tasks/" + task.getId() + "/fields", "admin", 200).path("formSchema").path("fields")).isEmpty();
+        fill(task, "admin", id, Map.of("approved", "80"), 422, "TASK_FIELD_NOT_EDITABLE");
+        assertUnchanged(id, before, task);
+        act(id, "admin", "APPROVE");
+        assertThat(task(id).getTaskDefinitionKey()).isEqualTo("large");
+    }
+
+    @Test
+    void nextNodeAndReopenedNodeCanStillBeFilledAfterEarlierApprovals() throws Exception {
+        String id = submit("user:finance", Map.of(), Map.of("review", FieldVisibility.EDITABLE, "large", FieldVisibility.EDITABLE));
+        Task first = task(id);
+        fill(first, "finance", id, Map.of("approved", "5000"), 200, null);
+        append(first, id, "finance", "alice");
+        act(id, "alice", "APPROVE");
+        Task large = task(id);
+        // 上一节点有人同意不影响本节点正常填写。
+        fill(large, "manager", id, Map.of("approved", "4000"), 200, null);
+        post("/tasks/" + large.getId() + "/return-to-node", "manager", UUID.randomUUID().toString(),
+                Map.of("targetNodeId", "review", "comment", "重新核定", "expectedVersion", version(id)), 200);
+        Task reopened = task(id);
+        assertThat(reopened.getTaskDefinitionKey()).isEqualTo("review");
+        assertThat(reopened.getId()).isNotEqualTo(first.getId());
+        fill(reopened, "finance", id, Map.of("approved", "80"), 200, null);
+        act(id, "finance", "APPROVE");
+        assertThat(application(id).path("status").asText()).isEqualTo("APPROVED");
+    }
+
+    @Test
+    void concurrentFillAndAppendCannotBothApplyToTheSameVersion() throws Exception {
+        String id = submit("user:finance", Map.of());
+        Task task = task(id);
+        long version = version(id);
+        var start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        List<Integer> statuses;
+        try {
+            var fill = pool.submit(() -> { start.await(); return raw("/tasks/" + task.getId() + "/fields", Map.of("expectedVersion", version, "values", Map.of("approved", "80"))); });
+            var append = pool.submit(() -> { start.await(); return raw("/tasks/" + task.getId() + "/additional-approver", Map.of("expectedVersion", version, "targetUser", "alice")); });
+            start.countDown();
+            statuses = List.of(fill.get(30, TimeUnit.SECONDS), append.get(30, TimeUnit.SECONDS));
+        } finally { pool.shutdownNow(); }
+        assertThat(statuses.stream().filter(value -> value == 200)).hasSize(1);
+        assertThat(version(id)).isEqualTo(version + 1);
+        assertThat(application(id).path("payload").has("approved")).isEqualTo(statuses.get(0) == 200);
+        assertThat(changes(id)).isEqualTo(statuses.get(0) == 200 ? 1 : 0);
+    }
+
+    private void append(Task task, String id, String user, String target) throws Exception {
+        post("/tasks/" + task.getId() + "/additional-approver", user, UUID.randomUUID().toString(), Map.of("targetUser", target, "expectedVersion", version(id)), 200);
+    }
+    /** 金额、计算字段、版本、引擎条件变量和修改记录都不能被改写。 */
+    private void assertUnchanged(String id, JsonNode before, Task task) throws Exception {
+        var now = application(id);
+        assertThat(now.path("version")).isEqualTo(before.path("version"));
+        assertThat(now.path("payload")).isEqualTo(before.path("payload"));
+        assertThat(((Map<?, ?>) tasks.getVariable(task.getId(), "formData")).get("approved")).hasToString("5000");
+        assertThat(changes(id)).isEqualTo(1);
+    }
+    private int changes(String id) { return jdbc.queryForObject("SELECT COUNT(*) FROM task_field_change WHERE application_id=?", Integer.class, id); }
+    private int raw(String path, Object body) throws Exception {
+        return mvc.perform(MockMvcRequestBuilders.post("/api/v1" + path).header("Idempotency-Key", UUID.randomUUID().toString())
+                .header("Authorization", "Bearer " + auth.login("demo", "finance", "demo").token()).contentType(MediaType.APPLICATION_JSON).content(json.write(body)))
+                .andReturn().getResponse().getStatus();
+    }
+
+    private String submit(String rule, Map<String, String> extra) throws Exception { return submit(rule, extra, Map.of("review", FieldVisibility.EDITABLE)); }
+    private String submit(String rule, Map<String, String> extra, Map<String, FieldVisibility> editable) throws Exception {
         var schema = new FormSchema(3, List.of(number("claimed", true, null, null), number("approved", false, editable, null),
                 new Field("secret", "内部说明", FieldType.TEXT, false, null, null, null, null, null, null, null, true, editable),
                 number("gap", false, null, new FieldCalculation(FieldCalculation.Operation.SUBTRACT, List.of("claimed", "approved"), null))));
