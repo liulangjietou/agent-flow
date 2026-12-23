@@ -339,7 +339,6 @@ class SharedSessionIntegrationTest {
         properties.put("agentflow.webhooks.worker-enabled", false);
         properties.put("agentflow.auth.oidc.allow-insecure-loopback", true);
         properties.put("agentflow.web.allowed-origin", "http://127.0.0.1:5197");
-        properties.put("logging.level.root", "WARN");
         properties.putAll(overrides);
         String[] arguments = properties.entrySet().stream().map(entry -> "--" + entry.getKey() + "=" + entry.getValue()).toArray(String[]::new);
         return (ServletWebServerApplicationContext) new SpringApplicationBuilder(AgentflowApplication.class).run(arguments);

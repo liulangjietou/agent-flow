@@ -81,8 +81,7 @@ class ProductionSchemaStartupTest {
                 "--spring.profiles.active=prod", "--spring.datasource.url=" + url,
                 "--spring.datasource.username=sa", "--spring.datasource.password=",
                 "--spring.datasource.driver-class-name=org.h2.Driver",
-                "--agentflow.web.allowed-origin=https://flow.example", "--server.port=0",
-                "--logging.level.root=ERROR"));
+                "--agentflow.web.allowed-origin=https://flow.example", "--server.port=0"));
         arguments.addAll(java.util.List.of(overrides));
         try (var context = new SpringApplicationBuilder(AgentflowApplication.class).run(arguments.toArray(String[]::new))) {
             assertThat(context.isActive()).isTrue();
