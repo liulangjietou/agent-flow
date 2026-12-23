@@ -57,6 +57,7 @@ public class TaskFieldService {
     static final String FILL_ACTION = "FILL_FIELDS";
     private final CurrentActor actors;
     private final FlowableTaskAuthorization authorization;
+    private final FlowableApprovalResponsibilities responsibilities;
     private final SubprocessExecutionLocks executionLocks;
     private final ApplicationRepository applications;
     private final SubmissionRoundRepository rounds;
@@ -72,11 +73,13 @@ public class TaskFieldService {
     private final JsonUtil json;
 
     /** 注入审批事务内的权威来源。 */
-    public TaskFieldService(CurrentActor actors, FlowableTaskAuthorization authorization, SubprocessExecutionLocks executionLocks,
+    public TaskFieldService(CurrentActor actors, FlowableTaskAuthorization authorization,
+            FlowableApprovalResponsibilities responsibilities, SubprocessExecutionLocks executionLocks,
             ApplicationRepository applications, SubmissionRoundRepository rounds, ProcessRuntimePort runtime, TaskService tasks,
             TaskRecipientDirectory recipients, OrganizationChoices organizationChoices, DefinitionDraftRepository definitions,
             ServiceTaskBindings serviceTasks, TaskAuditPort audit, TaskFieldChangeMapper changes, ApplicationFieldViews views, JsonUtil json) {
-        this.actors = actors; this.authorization = authorization; this.executionLocks = executionLocks; this.applications = applications;
+        this.actors = actors; this.authorization = authorization; this.responsibilities = responsibilities;
+        this.executionLocks = executionLocks; this.applications = applications;
         this.rounds = rounds; this.runtime = runtime; this.tasks = tasks; this.recipients = recipients;
         this.organizationChoices = organizationChoices; this.definitions = definitions; this.serviceTasks = serviceTasks;
         this.audit = audit; this.changes = changes; this.views = views; this.json = json;
@@ -179,6 +182,8 @@ public class TaskFieldService {
                     .allowedActions(task.getAssignee() != null).contains(TaskAction.APPROVE)) return false;
         // 会签中已有人表示意见后，内容不能再变，否则先前意见对应的不是最终内容。
         if (tasks.getVariable(task.getId(), FlowableCountersignMembers.COMPLETED) instanceof Number completed && completed.intValue() > 0) return false;
+        // 后加签时原审批人已经同意当前内容；标记只在本任务上，退回后重新生成的任务恢复填写。
+        if (!responsibilities.priorApprovers(task).isEmpty()) return false;
         return rounds.findByRound(application.tenantId(), application.id(), application.roundNo())
                 .filter(round -> round.status() == SubmissionRound.Status.IN_APPROVAL && round.processInstanceId().equals(task.getProcessInstanceId())).isPresent();
     }
