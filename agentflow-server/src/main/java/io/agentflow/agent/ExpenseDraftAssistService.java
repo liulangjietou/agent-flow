@@ -136,7 +136,7 @@ public class ExpenseDraftAssistService {
         if (run.expired(now)) { fail(run, AssistRun.Failure.MODEL_TIMEOUT, now); return null; }
         if (run.state().status() != ExpenseDraftAssistRun.Status.QUEUED) return null;
         String modelFailure = modelFailure(run.context().targetDigest());
-        run.start(1, now, now.plusSeconds(LEASE_GRACE_SECONDS + (modelFailure == null ? configuration.getTimeoutSeconds() : 0))); save(run, 1);
+        run.start(1, now, now.plusSeconds(LEASE_GRACE_SECONDS + (modelFailure == null ? executionSeconds(tenant) : 0))); save(run, 1);
         if (modelFailure != null) { fail(run, AssistRun.Failure.MODEL_UNAVAILABLE, now); return null; }
         // 外部事实有效期可能带微秒；只规范化存储时间，不能向前舍入判定时间。
         if (currentFailure(load(tenant, run.context().input().reportId()), run.context(), at) != null) {
@@ -188,6 +188,11 @@ public class ExpenseDraftAssistService {
         var destination = finance.destination(context.tenantId());
         if (destination.isEmpty() || !destination.get().digest(context.tenantId()).equals(input.financeTargetDigest())) return "FINANCE_TARGET_CHANGED";
         return modelFailure(context.targetDigest());
+    }
+    /** 发送前还要重读一次财务目录，两段网络预算都计入租约，慢目录不会挤掉模型时间。 */
+    private long executionSeconds(String tenant) {
+        long catalogSeconds = finance.destination(tenant).map(value -> value.timeout().toSeconds()).orElse(0L);
+        return catalogSeconds + configuration.timeoutSecondsFor(ExpenseDraftAssistRun.PROMPT_VERSION);
     }
     private String modelFailure(String target) {
         try { configuration.requireAvailable(); return configuration.targetDigest(ExpenseDraftAssistRun.PROMPT_VERSION).equals(target) ? null : "AGENT_TARGET_CHANGED"; }

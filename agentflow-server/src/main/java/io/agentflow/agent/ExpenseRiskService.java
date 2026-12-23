@@ -55,11 +55,11 @@ public class ExpenseRiskService {
         String unavailable = modelFailure(null);
         if (unavailable == null && !authentication.available()) unavailable = "DEFERRED_AUTHENTICATION_UNAVAILABLE";
         if (unavailable == null && catalog.concerns().isEmpty()) unavailable = "NO_RISK_OBSERVATIONS";
-        boolean enabled = unavailable == null;
+        boolean enabled = unavailable == null; var target = enabled ? configuration.target(ExpenseRiskRun.PROMPT_VERSION) : null;
         return new InputOptions(enabled, unavailable, enabled ? fingerprint(actor, taskId, catalog) : null,
-                enabled ? configuration.targetDigest(ExpenseRiskRun.PROMPT_VERSION) : null,
-                enabled ? configuration.getProviderId() : null, enabled ? configuration.modelFor(ExpenseRiskRun.PROMPT_VERSION) : null,
-                enabled ? configuration.uri().getAuthority() : null,
+                enabled ? target.digest() : null,
+                enabled ? target.providerId() : null, enabled ? target.model() : null,
+                enabled ? target.destination() : null,
                 enabled ? catalog.concerns() : List.of(), enabled ? catalog.sources() : List.of());
     }
 
@@ -146,7 +146,7 @@ public class ExpenseRiskService {
         if (run.expired(now)) { fail(run, AssistRun.Failure.MODEL_TIMEOUT, now); return null; }
         if (run.state().status() != ExpenseRiskRun.Status.QUEUED) return null;
         String unavailable = modelFailure(run.context().targetDigest());
-        run.start(1, now, now.plusSeconds(LEASE_GRACE_SECONDS + (unavailable == null ? configuration.getTimeoutSeconds() : 0)));
+        run.start(1, now, now.plusSeconds(LEASE_GRACE_SECONDS + (unavailable == null ? configuration.timeoutSecondsFor(ExpenseRiskRun.PROMPT_VERSION) : 0)));
         runs.update(run, 1);
         if (unavailable != null) { fail(run, AssistRun.Failure.MODEL_UNAVAILABLE, now); return null; }
         return run.context();

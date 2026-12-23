@@ -61,16 +61,16 @@ public class InvoiceExtractionService {
         if (external) {
             try { configuration.requireAvailable(); } catch (DomainException failure) { unavailable = failure.code(); }
         }
-        boolean modelAvailable = external && unavailable == null;
+        var target = external && unavailable == null ? configuration.target(InvoiceExtractionRun.CONTRACT_VERSION) : null;
         return new InputOptions(prepared.input, prepared.method,
                 !external ? Transmission.NONE : switch (prepared.input.format()) {
                     case XML -> Transmission.XML_TEXT;
                     case OFD -> Transmission.RENDERED_PAGES;
                     default -> Transmission.ORIGINAL_BYTES;
                 },
-                unavailable == null, unavailable, modelAvailable ? configuration.getProviderId() : null,
-                modelAvailable ? configuration.modelFor(InvoiceExtractionRun.CONTRACT_VERSION) : null, modelAvailable ? configuration.uri().getAuthority() : null,
-                modelAvailable ? configuration.targetDigest(InvoiceExtractionRun.CONTRACT_VERSION) : null, sources.supportedFormats());
+                unavailable == null, unavailable, target == null ? null : target.providerId(),
+                target == null ? null : target.model(), target == null ? null : target.destination(),
+                target == null ? null : target.digest(), sources.supportedFormats());
     }
 
     /** 明确选择本地或外发方式；模型方式还必须确认相同目的地指纹，不能自动降级或改发。 */
@@ -145,7 +145,7 @@ public class InvoiceExtractionService {
         if (run.state().status() != InvoiceExtractionRun.Status.QUEUED) return null;
         run.start(1, now);
         // 即使后续资格拒绝，领取与失败轨迹仍在同一事务中形成，不能留下无租约的中间态。
-        int modelSeconds = run.context().method() == MODEL ? Math.max(0, configuration.getTimeoutSeconds()) : 0;
+        int modelSeconds = run.context().method() == MODEL ? Math.max(0, configuration.timeoutSecondsFor(InvoiceExtractionRun.CONTRACT_VERSION)) : 0;
         runs.update(run, 1, now.plusSeconds((long) SOURCE_SECONDS + COMPLETION_GRACE_SECONDS + modelSeconds));
         handling.invoice(run);
         try {

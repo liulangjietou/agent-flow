@@ -211,6 +211,23 @@ class DraftAssistIntegrationTest {
     }
 
     @Test
+    void previewDeliveryAndLeaseFollowThePurposeTarget() throws Exception {
+        try (var targets = new SeparateModelTargets(configuration, DraftAssistRun.PROMPT_VERSION)) {
+            String app = application(); int before = REQUESTS.get();
+            var input = read(get(path(app) + "/input"), "alice", 200);
+            assertThat(input.path("destination").asText()).isEqualTo(targets.purposeDestination());
+            assertThat(input.path("providerId").asText()).isEqualTo(SeparateModelTargets.PURPOSE_PROVIDER);
+            UUID id = queue(app); worker.poll();
+            assertThat(detail(app, id).path("status").asText()).isEqualTo("COMPLETED");
+            assertThat(REQUESTS.get()).isEqualTo(before + 1); assertThat(targets.globalRequests()).isZero();
+            // 截断会早于微秒精度的排队时刻，补一毫秒保证领取不早于排队。
+            UUID leased = queue(application()); Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS).plusMillis(1);
+            assertThat(execution.claim("demo", leased, now)).isNotNull();
+            assertThat(runs.lease("demo", leased)).isEqualTo(now.plusSeconds(150));
+        }
+    }
+
+    @Test
     void targetChangeBeforeQueueClaimOrSendingNeverForwardsAuthorizedContentElsewhere() throws Exception {
         String app = application();
         var body = new LinkedHashMap<>(generation(List.of())); body.put("targetDigest", "a".repeat(64));

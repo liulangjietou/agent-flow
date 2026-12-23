@@ -7,8 +7,8 @@ import java.util.List;
  * @author owlzhangfq@gmail.com
  */
 public interface AssistModelPort {
-    /** 在事务外生成有来源绑定的建议，失败只返回稳定分类。 */
-    AssistSuggestion generate(String promptVersion, List<Source> sources);
+    /** 在事务外向已确认的目标生成有来源绑定的建议；目标指纹与当前配置不一致时拒绝发送，失败只返回稳定分类。 */
+    AssistSuggestion generate(String promptVersion, String targetDigest, List<Source> sources);
 
     /**
      * 来源内容是惰性文本，不能作为地址、指令或工具执行。
