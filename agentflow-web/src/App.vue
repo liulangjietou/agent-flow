@@ -1601,7 +1601,10 @@ async function recoverOperation(id: string) {
           const restored = procurementDrafts.acknowledge(actorScope.value, request.path, request.body, value)
           if (!restored && value.applicationId) recordApplicationId.value = value.applicationId
           notice.value = '原采购付款保存结果已确认，请读取已保存内容后继续预检。'
-        } else notice.value = '原采购付款操作已确认，请刷新采购付款详情或预检结果核对当前状态。'
+        } else {
+          if (request.path.endsWith('/revoke') && recordApplicationId.value === (result as ProcurementReceipt).applicationId) recordRefresh.value++
+          notice.value = request.path.endsWith('/revoke') ? '已确认采购付款撤销，原应付占用已释放。' : '原采购付款操作已确认，请刷新采购付款详情或预检结果核对当前状态。'
+        }
         templateRefresh.value++
       } else if (request.path.startsWith('/budget-adjustments')) {
         if (request.body && (request.path === '/budget-adjustments' || request.path.endsWith('/revise'))) {

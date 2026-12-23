@@ -401,9 +401,11 @@ class ProcurementPaymentWorkflowTest {
 
     @Test void approvedRevocationReleasesTheOriginalHoldOnceAndKeepsTheApprovedRound() throws Exception {
         UUID id = financeApproved(); var held = reservations.active("demo", id).orElseThrow(); var approved = current(id);
+        assertThat(revocable(id, "finance")).isTrue(); assertThat(revocable(id, "alice")).isFalse();
         String key = UUID.randomUUID().toString(); var input = lifecycle(id);
         var first = send(path(id) + "/revoke", "finance", key, input);
-        assertThat(ok(first, 200).path("status").asText()).isEqualTo("REVOKED");
+        assertThat(ok(first, 200).path("status").asText()).isEqualTo("REVOKED"); assertThat(ok(first, 200).path("applicationVersion").asLong()).isEqualTo(((Number) input.get("applicationVersion")).longValue() + 1);
+        assertThat(revocable(id, "finance")).isFalse();
         var replay = send(path(id) + "/revoke", "finance", key, input);
         assertThat(replay.getContentAsString()).isEqualTo(first.getContentAsString()); assertThat(replay.getHeader("Idempotency-Replayed")).isEqualTo("true");
 
@@ -421,6 +423,8 @@ class ProcurementPaymentWorkflowTest {
         // 同一原应付可以重新申请，发票首次登记仍指向原应付，不会误判为重复使用。
         UUID next = create(); submit(next); assertThat(reservations.active("demo", next)).isPresent(); assertNoFinancialWrites(id);
     }
+
+    private boolean revocable(UUID id, String user) throws Exception { return ok(read(path(id) + "/supplier-payment", user), 200).at("/actions/revoke").asBoolean(); }
 
     @Test void revocationRejectsStaleVersionsAndPeopleWithoutFinanceAccess() throws Exception {
         UUID id = financeApproved(); var held = reservations.active("demo", id).orElseThrow(); long version = app(id).version();

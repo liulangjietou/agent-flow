@@ -74,6 +74,7 @@ import type { ExpenseDetail, ExpenseWorkflow, ExpensePage, ExpenseItem, ExpenseF
 import type { FinanceCatalog, ExpenseCreate, ExpenseRevise, PrecheckOptions, PrecheckInput, PrecheckView, InvoiceItem } from './expenseDraft'
 import type { InvoiceOriginal, InvoiceUploadInput, InvoiceWalletOptions, InvoiceVerificationOptions, InvoiceVerificationInput, InvoiceVerificationJob, InvoiceConflict } from './invoiceWallet'
 import type { AdvanceRequestItem, AdvanceDetail, AdvanceCreate, AdvanceRevise, AdvanceReceipt, AdvanceVersions, AdvanceCheckOptions, AdvanceCheckInput, AdvanceCheckView } from './advanceRequest'
+import { validateRevocationReceipt, type ProcurementRevokeInput, type ProcurementVoucherDraft } from './procurementFinance.js'
 import type { ProcurementPaymentItem, ProcurementDetail, ProcurementCreate, ProcurementRevise, ProcurementReceipt, ProcurementVersions, ProcurementCheckOptions, ProcurementCheckInput, ProcurementCheckView } from './procurementPayment'
 import type { BudgetAdjustmentItem, BudgetAdjustmentDetail, BudgetAdjustmentCreate, BudgetAdjustmentRevise, BudgetAdjustmentReceipt, BudgetAdjustmentVersions, BudgetAdjustmentCheckOptions, BudgetAdjustmentCheckInput, BudgetAdjustmentCheckView } from './budgetAdjustment'
 import type { RepaymentView, RepaymentQueryInput, RepaymentRecordInput, RepaymentActionReceipt } from './advanceRepayment'
@@ -670,6 +671,8 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
   if (routing) validateTaskRoutingReceipt(result, decodeURIComponent(routing[1]!), routing[2] === 'return-to-node' ? 'RETURN_TO_NODE' : 'APPEND_APPROVER', JSON.parse(operation.body!))
   const filling = /^\/tasks\/([^/?]+)\/fields$/.exec(operation.path)
   if (filling) validateTaskFieldsReceipt(result, decodeURIComponent(filling[1]!), JSON.parse(operation.body!))
+  const revocation = /^\/procurement-payments\/([^/?]+)\/revoke$/.exec(operation.path)
+  if (revocation) validateRevocationReceipt(result, decodeURIComponent(revocation[1]!), JSON.parse(operation.body!) as ProcurementRevokeInput)
   const timer = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/timers\/([^/?]+)\/retry$/.exec(operation.path)
   if (timer) validateTimerReceipt(result as TimerReceipt, decodeURIComponent(timer[1]!), Number(timer[2]), decodeURIComponent(timer[3]!), JSON.parse(operation.body!) as TimerRetryInput)
   const reassignment = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/runtime\/tasks\/([^/?]+)\/reassign$/.exec(operation.path)
@@ -835,6 +838,9 @@ export const api = {
   procurementCheck: (id: string, jobId: string, signal: AbortSignal) => request<ProcurementCheckView>(`/procurement-payments/${encodeURIComponent(id)}/prechecks/${encodeURIComponent(jobId)}`, { signal, cache: 'no-store' }),
   submitProcurementPayment: (id: string, input: ProcurementVersions & { precheckId: string }) => write<ProcurementReceipt>(`/procurement-payments/${encodeURIComponent(id)}/submit`, 'POST', '正式提交采购付款申请', input),
   withdrawProcurementPayment: (id: string, input: ProcurementVersions & { comment: string }) => write<ProcurementReceipt>(`/procurement-payments/${encodeURIComponent(id)}/withdraw`, 'POST', '撤回采购付款申请', input),
+  procurementVoucherDraft: (id: string, roundNo: number, signal: AbortSignal) => request<ProcurementVoucherDraft>(`/procurement-payments/${encodeURIComponent(id)}/voucher-draft` + historyQuery({ roundNo }), { signal, cache: 'no-store' }),
+  downloadProcurementArchive: (id: string, roundNo: number, signal: AbortSignal) => request<Blob>(`/procurement-payments/${encodeURIComponent(id)}/archive/content` + historyQuery({ roundNo }), { signal, cache: 'no-store' }, 'zip'),
+  revokeProcurementPayment: (id: string, input: ProcurementRevokeInput) => write<ProcurementReceipt>(`/procurement-payments/${encodeURIComponent(id)}/revoke`, 'POST', '财务撤销采购付款批准', input),
   cancelProcurementPayment: (id: string, input: ProcurementVersions & { comment: string }) => write<ProcurementReceipt>(`/procurement-payments/${encodeURIComponent(id)}/cancel`, 'POST', '作废采购付款申请', input),
   budgetAdjustments: (filter: ExpenseFilter, signal: AbortSignal) => request<ExpensePage<BudgetAdjustmentItem>>('/budget-adjustments' + historyQuery(filter), { signal, cache: 'no-store' }),
   budgetAdjustment: (id: string, roundNo: number | undefined, signal: AbortSignal) => request<BudgetAdjustmentDetail>(`/budget-adjustments/${encodeURIComponent(id)}` + historyQuery({ roundNo }), { signal, cache: 'no-store' }),

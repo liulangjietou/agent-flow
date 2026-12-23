@@ -631,11 +631,13 @@ class SupplierFinanceWorkflowTest {
     }
 
     @Test void approvedPaymentCannotBeRevokedOnceAuthorizationHasStartedEvenAfterRetirement() throws Exception {
-        UUID id = approved(); queueAndRead(id);
+        UUID id = approved(); assertThat(view(id, "finance").at("/actions/revoke").asBoolean()).isTrue(); queueAndRead(id);
         UUID authorization = UUID.fromString(ok(send(financePath(id) + "/authorizations", "finance", authorizeInput(id, view(id, "finance"))), 202).path("authorizationId").asText());
         okError(send(path(id) + "/revoke", "finance", revokeInput(id)), 409, "SUPPLIER_PAYMENT_ALREADY_AUTHORIZED");
+        assertThat(view(id, "finance").at("/actions/revoke").asBoolean()).isFalse();
         ok(send(actionUrl(authorization), "finance", action(view(id, "finance"), "RETIRE")), 202);
         okError(send(path(id) + "/revoke", "finance", revokeInput(id)), 409, "SUPPLIER_PAYMENT_ALREADY_AUTHORIZED");
+        assertThat(view(id, "finance").at("/actions/revoke").asBoolean()).isFalse();
         assertThat(app(id).status()).isEqualTo(ApplicationStatus.APPROVED); assertThat(reservations.active("demo", id)).isPresent();
     }
 

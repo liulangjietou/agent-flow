@@ -1,6 +1,7 @@
 package io.agentflow.procurement;
 
 import io.agentflow.common.ErrorCode;
+import io.agentflow.common.SystemRole;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.agentflow.approval.model.ApplicationStatus;
 import io.agentflow.common.CurrentActor;
@@ -50,6 +51,9 @@ public class SupplierFinanceWorkspace {
         boolean source = context.finance() && view.status() == ApplicationStatus.APPROVED && view.approval() != null
                 && view.approval().applicationVersion() == view.applicationVersion() && active == null;
         boolean actionable = context.finance() && hold != null && retirement == null;
+        // 与撤销命令使用相同条件：只看财务角色，出现过任何授权（含已结束的授权）后不再提供撤销。
+        boolean revocable = actor.hasRole(SystemRole.FINANCE) && view.status() == ApplicationStatus.APPROVED && view.approval() != null
+                && view.approval().applicationVersion() == view.applicationVersion() && authorizations.forRequest(actor.tenantId(), requestId).isEmpty();
         return new View(requestId, view.applicationId(), view.roundNo(), view.applicationVersion(), view.requestVersion(), view.approval() == null ? null : view.content().amount(),
                 review == null ? null : new Review(review.input().id(), review.version(), review.status(), review.input().requestedAt(), review.checkedAt(),
                         deadline(review), review.payable() == null ? null : review.payable().settled(), review.payable() == null ? null : review.payable().outstanding(),
@@ -61,7 +65,7 @@ public class SupplierFinanceWorkspace {
                         && review.input().source().approvedRequestVersion() == view.requestVersion(),
                         actionable && !hold.running() && hold.status() != SupplierPayableHoldOperation.Status.QUEUED && hold.dispatches() > 0,
                         actionable && hold.status() == SupplierPayableHoldOperation.Status.NOT_FOUND && hold.highestRevision() == 0 && hold.conflictingObservation() == null && now.isBefore(hold.command().sendDeadline()),
-                        actionable && hold.retirementBasis() != null));
+                        actionable && hold.retirementBasis() != null, revocable));
     }
     private static Instant deadline(SupplierPayableReview review) {
         if (review.payable() == null) return null;
@@ -101,5 +105,5 @@ public class SupplierFinanceWorkspace {
      * 操作能力来自当前字段可读性、岗位、任职及实际状态。
      * @author owlzhangfq@gmail.com
      */
-    public record Actions(boolean review, boolean authorize, boolean query, boolean retry, boolean retire) { }
+    public record Actions(boolean review, boolean authorize, boolean query, boolean retry, boolean retire, boolean revoke) { }
 }

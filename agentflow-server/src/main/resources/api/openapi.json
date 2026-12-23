@@ -60122,7 +60122,7 @@
           "采购付款"
         ],
         "summary": "下载已批准采购付款不可变电子归档 ZIP",
-        "description": "逐原件复核 SHA-256 后提供 ZIP；包含原存 manifest.json、manifest.sha256 和 originals/ 下原始字节。封存后的财务争议不改写历史档案；下载权限每次重新检查。",
+        "description": "按已批准轮次生成 ZIP，包含 manifest.json、procurement-payment.json、voucher-draft.json 和 sha256sums.txt，可离线核对。不包含发票原件。每次下载重新检查读取权限。",
         "x-access": "本人或本轮所有字段原样可读的参与者；管理员不绕过敏感字段",
         "x-idempotency": false,
         "responses": {
@@ -81942,7 +81942,8 @@
               "REJECTED",
               "RETURNED",
               "WITHDRAWN",
-              "CANCELLED"
+              "CANCELLED",
+              "REVOKED"
             ]
           },
           "applicationVersion": {
@@ -82029,7 +82030,8 @@
               "REJECTED",
               "RETURNED",
               "WITHDRAWN",
-              "CANCELLED"
+              "CANCELLED",
+              "REVOKED"
             ]
           }
         },
@@ -82872,7 +82874,8 @@
           "authorize",
           "query",
           "retry",
-          "retire"
+          "retire",
+          "revoke"
         ],
         "properties": {
           "review": {
@@ -82889,6 +82892,10 @@
           },
           "retire": {
             "type": "boolean"
+          },
+          "revoke": {
+            "type": "boolean",
+            "description": "当前账号是否可以撤销这次批准；出现过任何付款授权后为 false。实际撤销时重新核对。"
           }
         }
       },

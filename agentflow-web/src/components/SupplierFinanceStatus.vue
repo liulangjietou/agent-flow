@@ -8,7 +8,7 @@ import SupplierAdjustmentStatus from './SupplierAdjustmentStatus.vue'
 import { supplierActionLabels, supplierActionAllowed, supplierFinanceInput, validateSupplierFinance, validateSupplierFinanceReceipt, supplierFinanceError, supplierIssueLabels, reviewLabels, holdLabels, type SupplierFinanceAction, type SupplierFinanceView } from '../supplierFinance'
 
 const props = defineProps<{ requestId: string; applicationId: string; roundNo: number; applicationVersion: number; requestVersion: number; scopeKey: string; locked?: boolean }>()
-const emit = defineEmits<{ busy: [value: boolean] }>()
+const emit = defineEmits<{ busy: [value: boolean]; revocable: [value: boolean] }>()
 const view = ref<SupplierFinanceView | null>(null), loading = ref(false), saving = ref(false), requiresRefresh = ref(false), unconfirmed = ref(false)
 const settlementBusy = ref(false), disputeBusy = ref(false), returnBusy = ref(false), adjustmentBusy = ref(false), settlementRevision = ref(0), returnRevision = ref(0), adjustmentRevision = ref(0)
 const error = ref(''), notice = ref(''), pending = ref<SupplierFinanceAction | null>(null), comment = ref(''), form = ref<HTMLFormElement | null>(null)
@@ -21,6 +21,8 @@ function syncPending() {
 }
 const unsubscribe = writeRequests.subscribe(syncPending)
 const blocked = computed(() => !!props.locked || loading.value || saving.value || settlementBusy.value || disputeBusy.value || returnBusy.value || adjustmentBusy.value || requiresRefresh.value || unconfirmed.value)
+// 是否可撤销由服务端按授权历史判断；读取中、待刷新或有未确认操作时一律不提供。
+watch(() => !!view.value?.actions.revoke && !view.value.authorization && !requiresRefresh.value && !unconfirmed.value, value => emit('revocable', value), { immediate: true })
 function emitBusy() { emit('busy', saving.value || settlementBusy.value || disputeBusy.value || returnBusy.value || adjustmentBusy.value) }
 function settlementActivity(value: boolean) { settlementBusy.value = value; emitBusy() }
 function disputeActivity(value: boolean) { disputeBusy.value = value; emitBusy() }

@@ -139,6 +139,27 @@ class TaskFieldIntegrationTest {
     }
 
     @Test
+    void applicantStillSeesReviewerChangesAfterReturnAndWithdrawal() throws Exception {
+        String returned = submit("user:finance", Map.of());
+        fill(task(returned), "finance", returned, Map.of("approved", "80", "secret", "内部依据"), 200, null);
+        act(returned, "finance", "RETURN");
+        assertThat(application(returned).path("status").asText()).isEqualTo("RETURNED");
+
+        String withdrawn = submit("user:finance", Map.of());
+        fill(task(withdrawn), "finance", withdrawn, Map.of("approved", "80", "secret", "内部依据"), 200, null);
+        post("/applications/" + withdrawn + "/withdraw", "employee", UUID.randomUUID().toString(), Map.of("expectedVersion", version(withdrawn), "comment", "补充材料"), 200);
+        assertThat(application(withdrawn).path("status").asText()).isEqualTo("WITHDRAWN");
+
+        for (String id : List.of(returned, withdrawn)) {
+            var change = get("/applications/" + id + "/field-changes", "employee", 200);
+            assertThat(change).hasSize(1);
+            assertThat(change.at("/0/before/approved").isNull()).isTrue(); assertThat(change.at("/0/after/approved").asText()).isEqualTo("80");
+            assertThat(change.at("/0/actor").asText()).isEqualTo("finance"); assertThat(change.at("/0/nodeName").asText()).isEqualTo("财务核定");
+            assertThat(change.at("/0/roundNo").asInt()).isOne(); assertThat(change.at("/0/changedAt").asText()).isNotBlank();
+        }
+    }
+
+    @Test
     void countersignMembersCannotChangeContentAfterAnOpinion() throws Exception {
         String id = submit("role:FINANCE", Map.of("approvalMode", "ALL"));
         Task mine = assigned(id, "finance");
