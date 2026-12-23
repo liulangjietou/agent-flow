@@ -53,6 +53,43 @@ class FieldFillingTest {
     }
 
     @Test
+    void grantedConditionalFieldsAreCheckedAgainstTheProposedContent() {
+        var schema = schema(number("approved", FINANCE, null), field("reason", FieldType.TEXT, true, FINANCE, "approved > \"10\""));
+        Map<String, Object> small = Map.of("approved", "5"), large = Map.of("approved", "20", "reason", "原因");
+        assertThat(schema.fillAtNode("finance", small, Map.of("approved", "20", "reason", "原因"))).isEqualTo(large);
+        // 漏填说明时指出可以修正的字段，而不是笼统冲突。
+        assertThatThrownBy(() -> schema.fillAtNode("finance", small, Map.of("approved", "20")))
+                .isInstanceOfSatisfying(FormValidationException.class, error -> assertThat(error.fieldErrors()).containsExactly(Map.entry("reason", "REQUIRED")));
+        assertThat(schema.fillAtNode("finance", small, Map.of("approved", "10"))).isEqualTo(Map.of("approved", "10"));
+        assertThat(schema.fillAtNode("finance", large, Map.of("approved", "5"))).isEqualTo(small);
+        // 修改后仍不适用的字段不能带着内容提交。
+        rejects(schema, "finance", small, Map.of("approved", "8", "reason", "原因"), "TASK_FIELD_NOT_EDITABLE");
+        rejects(schema, "finance", small, Map.of("reason", "原因"), "TASK_FIELD_NOT_EDITABLE");
+        rejects(schema, "manager", small, Map.of("approved", "20", "reason", "原因"), "TASK_FIELD_NOT_EDITABLE");
+    }
+
+    @Test
+    void linkedChangesNeverRewriteFieldsOutsideTheGrant() {
+        var schema = schema(number("approved", FINANCE, null), field("reason", FieldType.TEXT, true, FINANCE, "approved > \"10\""),
+                field("owner", FieldType.TEXT, false, null, "approved > \"10\""));
+        Map<String, Object> current = Map.of("approved", "20", "reason", "原因", "owner", "张三");
+        rejects(schema, "finance", current, Map.of("approved", "5"), "TASK_FIELD_CHANGE_CONFLICT");
+        rejects(schema, "finance", Map.of("approved", "5"), Map.of("approved", "20", "reason", "原因", "owner", "李四"), "TASK_FIELD_NOT_EDITABLE");
+    }
+
+    @Test
+    void chainedConditionsAndCalculatedThresholdsUseTheProposedContent() {
+        var schema = schema(number("claimed", null, null), number("approved", FINANCE, null),
+                number("gap", null, new FieldCalculation(FieldCalculation.Operation.SUBTRACT, List.of("claimed", "approved"), null)),
+                field("reason", FieldType.TEXT, true, FINANCE, "gap > \"10\""), field("detail", FieldType.TEXT, true, FINANCE, "reason exists"));
+        Map<String, Object> current = Map.of("claimed", "100", "approved", "95", "gap", "5");
+        assertThat(schema.fillAtNode("finance", current, Map.of("approved", "60", "reason", "核减", "detail", "超标")))
+                .isEqualTo(Map.of("claimed", "100", "approved", "60", "gap", "40", "reason", "核减", "detail", "超标"));
+        assertThatThrownBy(() -> schema.fillAtNode("finance", current, Map.of("approved", "60", "reason", "核减")))
+                .isInstanceOfSatisfying(FormValidationException.class, error -> assertThat(error.fieldErrors()).containsExactly(Map.entry("detail", "REQUIRED")));
+    }
+
+    @Test
     void editableFieldsStayReadableAndOnlyAtTheGrantedNode() {
         var sensitive = new Field("salary", "薪资", FieldType.NUMBER, false, null, null, null, null, null, null, null, true, FINANCE);
         assertThat(sensitive.visibility(Set.of("finance"))).isEqualTo(FieldVisibility.READ_ONLY);

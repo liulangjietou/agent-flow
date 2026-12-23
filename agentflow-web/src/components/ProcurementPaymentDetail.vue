@@ -6,16 +6,21 @@ import { type ProcurementDetail } from '../procurementPayment'
 import ProcurementPaymentEditor from './ProcurementPaymentEditor.vue'
 import ProcurementPaymentTerms from './ProcurementPaymentTerms.vue'
 import SupplierFinanceStatus from './SupplierFinanceStatus.vue'
+import ProcurementFinanceActions from './ProcurementFinanceActions.vue'
 
 const props = defineProps<{ requestId: string; applicationId: string; scopeKey: string; version?: number; roundNo?: number; owner?: boolean; locked?: boolean }>()
 const emit = defineEmits<{ changed: []; busy: [value: boolean] }>()
 const detail = ref<ProcurementDetail | null>(null), loading = ref(false), saving = ref(false), editing = ref(false), restricted = ref(false)
-const financeBusy = ref(false)
+const supplierBusy = ref(false), documentsBusy = ref(false), revocable = ref(false)
+const financeBusy = computed(() => supplierBusy.value || documentsBusy.value)
 const error = ref(''), pending = ref<'WITHDRAW' | 'CANCEL' | null>(null), comment = ref(''), requiresRefresh = ref(false)
 let epoch = 0, controller: AbortController | null = null
 const blocked = computed(() => props.locked || saving.value || financeBusy.value || loading.value || requiresRefresh.value)
 const canWithdraw = computed(() => props.owner && props.roundNo === undefined && detail.value?.status === 'IN_APPROVAL')
 const canCancel = computed(() => props.owner && props.roundNo === undefined && !!detail.value && ['DRAFT', 'RETURNED', 'WITHDRAWN'].includes(detail.value.status))
+/** 批准后的资料只对应当前批准轮次；撤销或历史轮次由服务端状态决定，不沿用旧批准。 */
+const documentsReady = computed(() => detail.value?.status === 'APPROVED' && detail.value.approval?.roundNo === detail.value.roundNo && !!detail.value.financialRound)
+function childBusy(target: 'supplier' | 'documents', value: boolean) { if (target === 'supplier') supplierBusy.value = value; else documentsBusy.value = value; emit('busy', saving.value || financeBusy.value) }
 function stop() { epoch++; controller?.abort(); controller = null }
 /** 身份、申请与轮次共同限定查询；迟到结果不能重新显示旧身份的明细。 */
 async function load() {
@@ -52,9 +57,11 @@ async function execute() {
   } catch (cause) { if (version === epoch) { error.value = expenseError(cause); requiresRefresh.value = true } }
   finally { if (version === epoch) { saving.value = false; emit('busy', false) } }
 }
+/** 冲突后重新读取；单据刷新会重建子面板，原因由本页继续显示。 */
+async function reload(message: string) { await load(); if (!error.value) error.value = message }
 async function changed() { editing.value = false; emit('changed'); await load() }
 watch(() => JSON.stringify([props.scopeKey, props.requestId, props.applicationId, props.version, props.roundNo]), () => {
-  stop(); detail.value = null; editing.value = false; saving.value = false; financeBusy.value = false; emit('busy', false)
+  stop(); detail.value = null; editing.value = false; saving.value = false; supplierBusy.value = false; documentsBusy.value = false; revocable.value = false; emit('busy', false)
   if (props.scopeKey) void load()
 }, { immediate: true, flush: 'sync' })
 onUnmounted(() => { stop(); emit('busy', false) })
@@ -70,10 +77,11 @@ onUnmounted(() => { stop(); emit('busy', false) })
       <template v-else>
         <button v-if="detail.editable && roundNo === undefined" type="button" class="primary" :disabled="blocked" @click="editing = true">填写并提交采购付款</button>
         <div class="procurement-context"><strong>{{ detail.content.title }}</strong><span>{{ detail.businessNo }}</span></div>
-        <p class="procurement-help">{{ roundNo !== undefined ? '此处保留本轮原应付、匹配与账户依据。是否已付款，请以实际付款及结算记录为准。' : detail.approval ? '本轮采购付款已批准，实际付款仍需独立财务授权与结算。' : '核对原应付和匹配依据后提交，由本次任职主管及财务复核。' }}</p>
+        <p class="procurement-help">{{ roundNo !== undefined ? '此处保留本轮原应付、匹配与账户依据。是否已付款，请以实际付款及结算记录为准。' : detail.status === 'REVOKED' ? '财务已撤销本次批准，原应付占用已释放。批准记录仅供核对，不能再付款。' : detail.approval ? '本轮采购付款已批准，实际付款仍需独立财务授权与结算。' : '核对原应付和匹配依据后提交，由本次任职主管及财务复核。' }}</p>
         <ProcurementPaymentTerms :content="detail.content" :financial="detail.financialRound" />
         <p v-if="detail.approval" class="procurement-help">本轮批准：{{ detail.approval.approvedBy }} · {{ new Date(detail.approval.approvedAt).toLocaleString('zh-CN') }}</p>
-        <SupplierFinanceStatus v-if="detail.approval && roundNo === undefined" :request-id="detail.id" :application-id="detail.applicationId" :round-no="detail.roundNo" :application-version="detail.applicationVersion" :request-version="detail.requestVersion" :scope-key="scopeKey" :locked="locked || saving || loading" @busy="financeBusy = $event; emit('busy', $event)" />
+        <SupplierFinanceStatus v-if="detail.approval && roundNo === undefined" :request-id="detail.id" :application-id="detail.applicationId" :round-no="detail.roundNo" :application-version="detail.applicationVersion" :request-version="detail.requestVersion" :scope-key="scopeKey" :locked="locked || saving || loading || documentsBusy" @busy="childBusy('supplier', $event)" @revocable="revocable = $event" />
+        <ProcurementFinanceActions v-if="documentsReady" :detail="detail" :scope-key="scopeKey" :revocable="revocable && roundNo === undefined" :locked="locked || saving || loading || supplierBusy" @busy="childBusy('documents', $event)" @changed="changed" @refresh="reload" />
         <div v-if="!pending" class="procurement-actions"><button v-if="canWithdraw" type="button" class="secondary" :disabled="blocked" @click="prepare('WITHDRAW')">撤回采购付款审批</button><button v-if="canCancel" type="button" class="return" :disabled="blocked" @click="prepare('CANCEL')">作废采购付款申请</button></div>
         <form v-else class="procurement-confirmation" @submit.prevent="execute"><h4>{{ pending === 'WITHDRAW' ? '确认撤回本轮采购付款' : '确认作废采购付款申请' }}</h4><p>{{ pending === 'WITHDRAW' ? '撤回将停止本轮待办并保留原应付占用。补正后重新提交会开始新一轮，原轮次和审批意见保留。' : '作废后不能恢复编辑或提交，并释放本申请的原应付占用；原内容和历史审批记录保留。' }}</p><label>操作说明<textarea v-model="comment" rows="3" maxlength="2000" :disabled="blocked" required /></label><div class="procurement-actions"><button type="button" class="secondary" :disabled="saving" @click="pending = null">返回核对</button><button class="return" :disabled="blocked">{{ saving ? '正在处理…' : pending === 'WITHDRAW' ? '确认撤回采购付款' : '确认作废采购付款' }}</button></div></form>
       </template>

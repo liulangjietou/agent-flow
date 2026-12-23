@@ -38,6 +38,13 @@ public class TaskFieldController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.editable(taskId));
     }
 
+    /** 按拟修改的内容查看哪些字段适用；只读，不需要幂等键。 */
+    @PostMapping("/tasks/{taskId}/fields/preview")
+    public ResponseEntity<TaskFieldService.Editable> preview(@PathVariable String taskId, @Valid @RequestBody TaskFieldService.FillInput input) {
+        service.requireActor();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.preview(taskId, input));
+    }
+
     /** 保存本节点填写的字段，任务仍需另行办理。 */
     @PostMapping("/tasks/{taskId}/fields")
     public ResponseEntity<String> fill(@PathVariable String taskId, @Valid @RequestBody TaskFieldService.FillInput input, HttpServletRequest request) {

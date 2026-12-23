@@ -71,6 +71,14 @@ class SupplierSettlementClosureTest {
         assertThat(done.retirementBasis()).isNull();
     }
 
+    @Test void financeRevocationEndsAHeldReservationOnceAndKeepsItsSource() {
+        var sent = sending(); var now = sent.updatedAt(); var original = sent.command().payment().holdCommand().authorization().source().reservation();
+        var released = original.release(ProcurementPayableReservation.ReleaseReason.REVOKED, "finance", now);
+        assertThat(released.held()).isFalse(); assertThat(released.version()).isEqualTo(2); assertThat(released.source()).isEqualTo(original.source());
+        assertThat(released.release()).isEqualTo(new ProcurementPayableReservation.Release(ProcurementPayableReservation.ReleaseReason.REVOKED, "finance", now));
+        assertThatThrownBy(() -> released.release(ProcurementPayableReservation.ReleaseReason.REVOKED, "finance", now)).isInstanceOf(DomainException.class);
+    }
+
     @Test void unknownOtherSourcePrematureCompletionAndCombinedReleaseCannotFinishReservation() {
         var sent = sending(); var now = sent.updatedAt(); var original = sent.command().payment().holdCommand().authorization().source().reservation();
         var done = sent.complete(new FinanceResult.Success<>(settled(sent.command(), 1, now, now)), now);
