@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.agentflow.approval.operations.mapper.ApprovalDiagnosisMapper">
+    <sql id="instances"><foreach collection="instances" item="item" open="(" separator="," close=")">#{item}</foreach></sql>
+
+    <!-- 有轮次时按提交时间筛选；轮次缺失本身就是待核查事实，按申请创建时间保留。 -->
+    <select id="applications" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT a.id,a.business_no,a.title,a.process_key,a.definition_version,a.round_no,a.created_by,a.created_at,a.runtime_definition_id,
+               r.process_instance_id,r.status AS round_status,COALESCE(r.submitted_at,a.created_at) AS submitted_at,
+               c.parent_application_id,p.status AS parent_status
+        FROM approval_application a
+        LEFT JOIN approval_submission_round r ON r.tenant_id=a.tenant_id AND r.application_id=a.id AND r.round_no=a.round_no
+        LEFT JOIN approval_subprocess_call c ON c.tenant_id=a.tenant_id AND c.child_application_id=a.id
+        LEFT JOIN approval_application p ON p.tenant_id=c.tenant_id AND p.id=c.parent_application_id
+        WHERE a.tenant_id=#{tenantId} AND a.status='IN_APPROVAL'
+        <if test="processKey != ''">AND a.process_key=#{processKey}</if>
+        <if test="definitionVersion != null">AND a.definition_version=#{definitionVersion}</if>
+        <if test="applicationId != null">AND a.id=#{applicationId}</if>
+        <if test="from != null">AND COALESCE(r.submitted_at,a.created_at)&gt;=#{from}</if>
+        <if test="to != null">AND COALESCE(r.submitted_at,a.created_at)&lt;#{to}</if>
+        <if test="afterTime != null">AND (a.created_at&gt;#{afterTime} OR (a.created_at=#{afterTime} AND a.id&gt;#{afterId}))</if>
+        ORDER BY a.created_at,a.id LIMIT #{limit}
+    </select>
+
+    <select id="timers" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT PROCESS_INSTANCE_ID_ AS instance_id,ELEMENT_ID_ AS node_id,CREATE_TIME_ AS created_at,DUEDATE_ AS due_at,'WAITING' AS state
+        FROM ACT_RU_TIMER_JOB WHERE PROCESS_INSTANCE_ID_ IN <include refid="instances"/>
+        UNION ALL
+        SELECT PROCESS_INSTANCE_ID_,ELEMENT_ID_,CREATE_TIME_,DUEDATE_,'FAILED'
+        FROM ACT_RU_DEADLETTER_JOB WHERE PROCESS_INSTANCE_ID_ IN <include refid="instances"/>
+    </select>
+
+    <select id="events" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT PROC_INST_ID_ AS instance_id,ACTIVITY_ID_ AS node_id,CREATED_ AS created_at
+        FROM ACT_RU_EVENT_SUBSCR WHERE EVENT_TYPE_='message' AND PROC_INST_ID_ IN <include refid="instances"/>
+    </select>
+
+    <select id="services" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT process_instance_id AS instance_id,node_id,created_at,status
+        FROM service_task_operation WHERE tenant_id=#{tenantId} AND progress='PENDING' AND process_instance_id IN <include refid="instances"/>
+    </select>
+
+    <select id="children" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT c.parent_instance_id AS instance_id,c.node_id,c.node_name,c.created_at,c.child_application_id,a.status
+        FROM approval_subprocess_call c JOIN approval_application a ON a.tenant_id=c.tenant_id AND a.id=c.child_application_id
+        WHERE c.tenant_id=#{tenantId} AND c.parent_instance_id IN <include refid="instances"/>
+    </select>
+
+    <select id="constrainedInstances" resultType="string">
+        SELECT DISTINCT PROC_INST_ID_ FROM ACT_RU_VARIABLE WHERE PROC_INST_ID_ IN <include refid="instances"/>
+        AND (NAME_ LIKE #{snapshotPattern} ESCAPE '!' OR NAME_ IN <foreach collection="names" item="item" open="(" separator="," close=")">#{item}</foreach>)
+    </select>
+
+    <select id="proxiedPrincipals" resultType="string">
+        SELECT DISTINCT principal.subject FROM organization_approval_proxy p
+        JOIN organization_person principal ON principal.tenant_id=p.tenant_id AND principal.id=p.principal_id
+        JOIN organization_person substitute ON substitute.tenant_id=p.tenant_id AND substitute.id=p.substitute_id
+        WHERE p.tenant_id=#{tenantId} AND principal.subject IN <foreach collection="subjects" item="item" open="(" separator="," close=")">#{item}</foreach>
+        AND principal.active=TRUE AND principal.approval_eligible=TRUE AND substitute.active=TRUE AND substitute.approval_eligible=TRUE
+        AND p.revoked_at IS NULL AND p.starts_at&lt;=#{now} AND p.ends_at&gt;#{now}
+    </select>
+
+    <select id="lastUrges" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT application_id,MAX(occurred_at) AS urged_at FROM audit_event WHERE tenant_id=#{tenantId} AND action='URGE'
+        AND application_id IN <foreach collection="applications" item="item" open="(" separator="," close=")">#{item}</foreach> GROUP BY application_id
+    </select>
+</mapper>

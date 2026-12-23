@@ -7992,6 +7992,170 @@
         }
       }
     },
+    "/api/v1/operations/approval-diagnoses": {
+      "get": {
+        "operationId": "approvalDiagnoses",
+        "tags": [
+          "工作台"
+        ],
+        "summary": "查找需要处理的在审申请",
+        "description": "ADMIN 租户内只读诊断。逐份核对在审申请的当前轮次、流程实例、办理人和期限，返回无人可办、已超时、状态不一致和待核实项目；正常等待须用 kind=WAITING 明确查询。目录无法列全人员时标为待核实，不报告无人可办。单次最多检查 500 份申请，nextCursor 存在表示后面还有申请没有检查，即使本页没有项目；同一申请的项目不会拆到两页，因此单页可能略多于 limit。接口不改变审批状态，actions 只说明可用的现有处理入口，执行时重新核对权限、版本和状态。",
+        "x-access": "ADMIN",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalDiagnosisPage"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "不缓存诊断结果",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_OPERATIONS_QUERY：类型、日期、流程版本、游标或未知查询参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "诊断类型；不填返回除正常等待外的全部项目",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "NO_APPROVER",
+                "OVERDUE",
+                "STATE_MISMATCH",
+                "UNVERIFIED",
+                "WAITING"
+              ]
+            }
+          },
+          {
+            "name": "processKey",
+            "in": "query",
+            "required": false,
+            "description": "精确流程标识，不填表示全部",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "definitionVersion",
+            "in": "query",
+            "required": false,
+            "description": "精确流程版本；必须同时提供 processKey",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "applicationId",
+            "in": "query",
+            "required": false,
+            "description": "只检查一份申请",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "本轮提交开始日期（UTC），不填不限制",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "本轮提交结束日期（UTC），包含该日",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "每页项目数",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 30
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "上一页返回的 nextCursor；筛选条件须保持不变",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/operations/approvals": {
       "get": {
         "operationId": "approvalOperations",
@@ -67578,6 +67742,183 @@
           "createdAt",
           "waitingSeconds"
         ]
+      },
+      "ApprovalDiagnosisItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "kind",
+          "reason",
+          "applicationId",
+          "businessNo",
+          "title",
+          "processKey",
+          "definitionVersion",
+          "roundNo",
+          "approvers",
+          "approverCount",
+          "since",
+          "actions"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "同一诊断项目的稳定标识，用于跨页去重"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "NO_APPROVER",
+              "OVERDUE",
+              "STATE_MISMATCH",
+              "UNVERIFIED",
+              "WAITING"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "ASSIGNEE_INELIGIBLE",
+              "NO_CANDIDATE",
+              "CANDIDATES_INELIGIBLE",
+              "RESPONSIBILITY_EXCLUDED",
+              "TASK_OVERDUE",
+              "ROUND_MISSING",
+              "ROUND_ENDED",
+              "INSTANCE_MISSING",
+              "INSTANCE_MISBOUND",
+              "PARENT_ENDED",
+              "CHILDREN_ENDED",
+              "TIMER_FAILED",
+              "SERVICE_REJECTED",
+              "DIRECTORY_UNRESOLVED",
+              "PROXY_MAY_ACT",
+              "SERVICE_UNKNOWN",
+              "NO_KNOWN_ACTIVITY",
+              "EVIDENCE_UNREADABLE",
+              "PAUSED",
+              "TIMER",
+              "EVENT",
+              "SERVICE_TASK",
+              "CHILD_PROCESS"
+            ]
+          },
+          "applicationId": {
+            "type": "string",
+            "description": "申请编号",
+            "format": "uuid"
+          },
+          "businessNo": {
+            "type": "string",
+            "description": "业务单号"
+          },
+          "title": {
+            "type": "string",
+            "description": "申请标题"
+          },
+          "processKey": {
+            "type": "string",
+            "description": "流程标识"
+          },
+          "definitionVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "roundNo": {
+            "type": "integer"
+          },
+          "nodeId": {
+            "type": "string",
+            "description": "所在节点；申请级问题不返回"
+          },
+          "nodeName": {
+            "type": "string",
+            "description": "节点名称"
+          },
+          "taskId": {
+            "type": "string",
+            "description": "人工任务编号；等待类项目不返回"
+          },
+          "assignee": {
+            "type": "string",
+            "description": "当前办理人"
+          },
+          "approvers": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string"
+            },
+            "description": "实际可办理人员，最多列出 10 人"
+          },
+          "approverCount": {
+            "type": "integer",
+            "description": "实际可办理总人数"
+          },
+          "since": {
+            "type": "string",
+            "description": "任务或等待的开始时间；申请级问题为本轮提交时间",
+            "format": "date-time"
+          },
+          "dueAt": {
+            "type": "string",
+            "description": "已记录的期限或定时到达时间",
+            "format": "date-time"
+          },
+          "relatedApplicationId": {
+            "type": "string",
+            "description": "相关父申请或子申请",
+            "format": "uuid"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "REASSIGN",
+                "URGE",
+                "INSTANCE_CONTROL"
+              ]
+            },
+            "description": "现有处理入口，不代表已授权"
+          },
+          "nextUrgeAt": {
+            "type": "string",
+            "description": "催办间隔未到时，可再次催办的时间",
+            "format": "date-time"
+          }
+        }
+      },
+      "ApprovalDiagnosisPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "observedAt",
+          "items",
+          "scannedApplications"
+        ],
+        "properties": {
+          "observedAt": {
+            "type": "string",
+            "description": "全部事实的核对时间",
+            "format": "date-time"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalDiagnosisItem"
+            }
+          },
+          "scannedApplications": {
+            "type": "integer",
+            "description": "本次检查的在审申请数"
+          },
+          "nextCursor": {
+            "type": "string",
+            "description": "继续检查的位置；不返回表示已检查完"
+          }
+        }
       },
       "OperationsReport": {
         "type": "object",
