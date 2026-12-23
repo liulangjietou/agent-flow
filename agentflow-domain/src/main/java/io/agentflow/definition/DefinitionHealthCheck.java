@@ -134,7 +134,10 @@ public final class DefinitionHealthCheck {
         return canExclude(own.get(), all) ? List.of(Finding.of(Level.UNVERIFIED, "APPROVER_EXCLUSION_UNKNOWN", node.id(), null, related)) : List.of();
     }
 
-    /** 一个排除来源；several 为真时可同时排除多人，否则最多排除其中一人。 */
+    /**
+     * 一个排除来源；several 为真时可同时排除多人，否则最多排除其中一人。
+     * @author owlzhangfq@gmail.com
+     */
     private record Exclusion(Set<String> subjects, boolean several) { }
 
     /** 能否让每位候选人都被某个来源排除；单人来源各用一次，按二分匹配求解。 */

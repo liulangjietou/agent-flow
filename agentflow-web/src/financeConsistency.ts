@@ -25,7 +25,7 @@ export function consistencyText(item: ConsistencyItem): { expected: string; obse
     case 'RESERVATION_NOT_RELEASED': return { expected: `单据${status}后，应付占用随即释放`, observed: `第 ${item.reservedRoundNo} 轮的应付占用仍未释放`, advice: '请管理员核对审批与占用记录。系统不会自动释放。' }
     case 'RESERVATION_ROUND_MISMATCH': return { expected: `应付占用属于当前第 ${item.roundNo} 轮`, observed: `占用仍属于第 ${item.reservedRoundNo} 轮`, advice: '请管理员核对重提记录。处理前不要授权付款。' }
     case 'RESERVATION_BINDING_MISMATCH': return { expected: '占用与申请、轮次和应付单据一致', observed: '占用记录与原提交内容对不上，或无法读取', advice: '请管理员核对原始数据。处理前不要授权付款。' }
-    case 'RESERVATION_MISSING': return { expected: `单据${status}期间保留第 ${item.roundNo} 轮的应付占用`, observed: '没有找到有效占用', advice: '请管理员核对原因。处理前不要授权付款。' }
+    case 'RESERVATION_MISSING': return { expected: `“${status}”状态下保留第 ${item.roundNo} 轮的应付占用`, observed: '没有找到有效占用', advice: '请管理员核对原因。处理前不要授权付款。' }
     case 'AUTHORIZED_AFTER_STOP': return { expected: `单据${status}后不应有生效的付款授权`, observed: '仍有生效的付款授权', advice: '立即打开原单据，核对付款是否已经发出。' }
     case 'EXTERNAL_CONFLICT': return { expected: '外部系统多次返回的结果一致', observed: operation, advice: '打开原单据的争议处理，按银行或 ERP 凭据核对。' }
     case 'RESULT_UNKNOWN': return { expected: '外部系统返回明确结果', observed: operation, advice: '打开原单据，用原编号查询结果，不要另外新建付款。' }
