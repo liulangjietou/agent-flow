@@ -1,38 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createRenderer, nextTick, reactive, ref } from 'vue'
+import { reactive, ref } from 'vue'
+import { nodes, renderHost, settle, text } from './render-host.mjs'
 
 const { api } = await import(process.env.AGENTFLOW_TEST_API)
 const { setup, components, render } = await import(process.env.AGENTFLOW_TEST_TASK_WORKBENCH)
 const originalApi = { ...api }
-// 输入框指令按文档类型判断焦点，测试环境只需要存在这两个类型。
-globalThis.Document ??= class {}; globalThis.ShadowRoot ??= class {}
 const number = (key, extra = {}) => ({ key, label: key, type: 'NUMBER', required: false, ...extra })
 const schema = { schemaVersion: 3, fields: [number('approved', { nodeAccess: { finance: 'EDITABLE' } })] }
 const card = taskId => ({ taskId, title: '采购 ' + taskId, taskName: '财务复核', businessNo: 'NO-' + taskId, applicant: 'alice', processKey: 'buy', definitionVersion: 1, roundNo: 1, createdAt: '2026-12-23T00:00:00Z', assignee: 'finance' })
-const nodes = node => [node, ...node.children.flatMap(nodes)]
-const text = node => [node.text ?? '', ...node.children.map(text)].join('')
-const settle = async () => { for (let i = 0; i < 6; i++) { await new Promise(resolve => setImmediate(resolve)); await nextTick() } }
 
 /** 用真实父页面函数和绑定装配导航、队列、填写与确认框，只替换网络、路由和无关子组件。 */
 function workbench() {
-  const document = { activeElement: null, addEventListener() {}, removeEventListener() {} }
-  const element = tag => ({ tag, tagName: tag.toUpperCase(), children: [], props: {}, listeners: {}, parent: null, text: '', value: '', style: {}, dataset: {},
-    get isConnected() { return true }, addEventListener(kind, handler) { this.listeners[kind] = handler }, removeEventListener(kind) { delete this.listeners[kind] },
-    get options() { return nodes(this).filter(node => node.tag === 'option') }, querySelectorAll() { return [] }, scrollIntoView() {}, contains: () => true,
-    closest: () => null, getRootNode: () => document, matches() { return !!this.props.disabled }, focus() { document.activeElement = this } })
-  const body = element('body'); document.body = body; globalThis.document = document
-  const remove = node => { if (node.parent) { node.parent.children.splice(node.parent.children.indexOf(node), 1); node.parent = null } }
-  const options = { createElement: element, createText: value => ({ ...element('#text'), text: value }), createComment: () => element('#comment'),
-    insert(node, parent, anchor) { remove(node); node.parent = parent; const index = parent.children.indexOf(anchor); parent.children.splice(index < 0 ? parent.children.length : index, 0, node) },
-    remove, parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null, querySelector: () => body,
-    insertStaticContent(content, parent, anchor) { const node = { ...element('#static'), text: content }; this.insert(node, parent, anchor); return [node, node] },
-    patchProp(node, key, old, value) { node.props[key] = value; if (key === 'value') node.value = value },
-    setText: (node, value) => { node.text = value }, setElementText: (node, value) => { node.text = value; node.children = [] } }
-  options.insertStaticContent = options.insertStaticContent.bind(options)
-  const renderer = createRenderer(options)
-
+  const host = renderHost(), { document, body, root, find } = host
   const calls = { tasks: [], saved: [], queries: [], refreshes: 0 }, server = { version: 3, approved: '10', fail: null }
   api.task = async taskId => { calls.tasks.push(taskId); return { taskId, applicationId: 'app-' + taskId, taskName: '财务复核', version: server.version } }
   api.application = async id => ({ id, version: server.version, formSchema: schema, payload: {} })
@@ -45,18 +26,9 @@ function workbench() {
     workspace: ref(null), confirmationReturnFocus: ref(null), taskFieldErrors: ref({}), actor: ref({ userId: 'finance' }), tenantId: ref('demo'), username: ref('finance'), taskCount: ref(2), unreadCount: ref(0),
     serverAvailable: ref(true), taskRefresh: ref(0), taskQueueView: ref('list'), pendingWrites: ref([]), requestLogout() {}, canInspectSystem: ref(false), canManageDefinitions: ref(false), canCashier: ref(false), canConfigureFinance: ref(false), canReadFinancialReports: ref(false) }
   let state
-  const root = element('root')
-  const app = renderer.createApp({ components, setup() { const value = setup(deps); state = reactive(value); return value }, render })
-  const instance = app.mount(root)
-  const find = (name, node = instance.$.subTree) => {
-    if (!node) return null
-    if (node.component) return (node.component.type.name ?? node.component.type.__name) === name ? node.component : find(name, node.component.subTree)
-    for (const child of [...(Array.isArray(node.children) ? node.children : []), ...(node.ssContent ? [node.ssContent] : [])]) { const found = typeof child === 'object' && find(name, child); if (found) return found }
-    return null
-  }
+  host.mount({ components, setup() { const value = setup(deps); state = reactive(value); return value }, render })
   const view = { calls, server, state: () => state, document, guard: to => guard ? guard({ name: to }) : true,
-    button(label, within = root) { const found = nodes(within).find(node => node.tag === 'button' && text(node).trim().startsWith(label)); assert.ok(found, label); return found },
-    async press(node) { document.activeElement = node; const pending = node.props.onClick(); await settle(); return pending },
+    button: host.button, press: host.press,
     card: id => nodes(root).find(node => node.props['data-task-id'] === id),
     dialog: () => nodes(body).find(node => node.props.role === 'dialog'),
     async answer(label) { await view.press(view.button(label, body)) },
@@ -65,7 +37,7 @@ function workbench() {
     search: () => nodes(root).find(node => node.props.type === 'search'), batch: () => find('TaskBatchPanel'), fields: () => find('FormFields'),
     async edit(value) { find('FormFields').emit('update:modelValue', { approved: value }); await settle() },
     async open(id) { await view.press(view.card(id)) },
-    close() { app.unmount(); Object.assign(api, originalApi); delete globalThis.document } }
+    close() { host.close(); Object.assign(api, originalApi) } }
   return view
 }
 async function editing() { const view = workbench(); await settle(); await view.open('one'); await view.edit('25'); assert.equal(view.state().taskFieldsDirty, true); return view }

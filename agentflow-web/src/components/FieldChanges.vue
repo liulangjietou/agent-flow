@@ -7,11 +7,14 @@ import { readFieldChanges, type TaskFieldChange } from '../taskFields'
 /** 审批人填写或修改过的字段；没有修改时不占位置。@author owlzhangfq@gmail.com */
 const props = defineProps<{ applicationId: string; scopeKey: string; version: number }>()
 const changes = ref<TaskFieldChange[]>([]), error = ref('')
-let generation = 0, controller: AbortController | null = null
+let generation = 0, loadedFor = '', controller: AbortController | null = null
 async function load() {
   const current = ++generation
   controller?.abort(); controller = new AbortController()
-  changes.value = []; error.value = ''
+  // 同一申请因保存而重读时保留已展开的记录；换申请或换账号必须立即清除。
+  const target = JSON.stringify([props.scopeKey, props.applicationId])
+  if (loadedFor !== target) { changes.value = []; loadedFor = target }
+  error.value = ''
   try {
     const value = readFieldChanges(await api.fieldChanges(props.applicationId, controller.signal))
     if (current === generation) changes.value = value
@@ -23,7 +26,7 @@ onUnmounted(() => { generation++; controller?.abort() })
 
 <template>
   <div v-if="error" role="alert" class="changes-error"><p>审批修改记录：{{ error }}</p><button type="button" class="secondary" @click="load">重新读取</button></div>
-  <details v-else-if="changes.length" class="field-changes">
+  <details v-if="changes.length" class="field-changes">
     <summary>审批中修改过 {{ changes.length }} 次内容</summary>
     <p>提交轮次保留申请人提交的原文，以下为审批人填写前后的内容。</p>
     <article v-for="change in changes" :key="change.id">
