@@ -35644,6 +35644,154 @@
         ]
       }
     },
+    "/api/v1/tasks/{taskId}/fields/preview": {
+      "post": {
+        "operationId": "previewTaskFields",
+        "tags": [
+          "任务"
+        ],
+        "summary": "预览拟修改内容下适用的字段",
+        "description": "只读。按 values 重新计算显示条件和自动计算，返回此时适用的授权字段及其内容；不校验必填和格式，不保存、不产生修改记录。不返回显示条件，也不返回未授权的字段。申请版本变化时返回 CONCURRENCY_CONFLICT。",
+        "x-access": "APPROVER、当前有效审批资格及该任务的直接办理权；代理人和管理员没有额外权限。",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskEditableFields"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "禁止缓存申请内容。"
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足，或 OIDC 会话 CSRF 验证失败（CSRF_INVALID，保留原幂等键后恢复会话）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突、定义绑定冲突、委派状态冲突或幂等键复用/过期",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域规则、表单、流程图或状态校验不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "description": "资源标识",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-TOKEN",
+            "in": "header",
+            "required": false,
+            "description": "OIDC 模式必填；由 GET /api/v1/auth/options 取得，演示 Bearer 模式不需要。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-AgentFlow-Actor",
+            "in": "header",
+            "required": false,
+            "description": "OIDC 模式必填；URL 编码的 JSON 数组 [tenantId,userId]，对应本页面已确认的身份。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskFieldsInput"
+              },
+              "example": {
+                "expectedVersion": 4,
+                "values": {
+                  "approvedAmount": "1200.00"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tasks/{taskId}/fields": {
       "get": {
         "operationId": "taskEditableFields",
@@ -105962,7 +106110,8 @@
           "taskId",
           "applicationVersion",
           "formSchema",
-          "values"
+          "values",
+          "conditional"
         ],
         "properties": {
           "taskId": {
@@ -105975,6 +106124,10 @@
           },
           "formSchema": {
             "$ref": "#/components/schemas/FormSchema"
+          },
+          "conditional": {
+            "type": "boolean",
+            "description": "部分授权字段是否适用取决于内容；为 true 时，修改后应重新预览。"
           },
           "values": {
             "type": "object",

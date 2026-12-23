@@ -101,6 +101,44 @@ class TaskFieldIntegrationTest {
     }
 
     @Test
+    void conditionalFieldsAreFilledTogetherWithTheChangeThatNeedsThem() throws Exception {
+        String id = submit("user:finance", Map.of(), conditionalSchema());
+        Task task = task(id); long version = version(id);
+        var initial = get("/tasks/" + task.getId() + "/fields", "finance", 200);
+        assertThat(initial.path("conditional").asBoolean()).isTrue();
+        assertThat(initial.path("formSchema").path("fields").findValuesAsText("key")).containsExactly("approved");
+
+        var large = preview(task, "finance", version, Map.of("approved", "5000"), 200);
+        assertThat(large.path("formSchema").path("fields").findValuesAsText("key")).containsExactly("approved", "reason");
+        assertThat(large.path("values").path("approved").asText()).isEqualTo("5000");
+        // 不下发条件，也不透露未授权字段。
+        assertThat(large.toString()).doesNotContain("visibleWhen", "claimed", "remark");
+        assertThat(preview(task, "finance", version, Map.of("approved", "1000"), 200).path("formSchema").path("fields").findValuesAsText("key")).containsExactly("approved");
+        assertThat(preview(task, "finance", version, Map.of("claimed", "1"), 422).path("code").asText()).isEqualTo("TASK_FIELD_NOT_EDITABLE");
+        preview(task, "bob", version, Map.of("approved", "5000"), 403);
+        assertThat(version(id)).isEqualTo(version);
+        assertThat(changes(id)).isZero();
+
+        assertThat(fill(task, "finance", id, Map.of("approved", "5000"), 422, "FORM_VALIDATION_FAILED").path("details").path("fieldErrors").toString())
+                .isEqualTo("{\"reason\":\"REQUIRED\"}");
+        fill(task, "finance", id, Map.of("approved", "800", "reason", "说明"), 422, "TASK_FIELD_NOT_EDITABLE");
+        fill(task, "finance", id, Map.of("approved", "5000", "reason", "合同调整"), 200, null);
+        assertThat(version(id)).isEqualTo(version + 1);
+        assertThat(changes(id)).isOne();
+        assertThat(preview(task, "finance", version, Map.of("approved", "10"), 409).path("code").asText()).isEqualTo("CONCURRENCY_CONFLICT");
+        assertThat(application(id).path("payload").path("reason").asText()).isEqualTo("合同调整");
+
+        fill(task, "finance", id, Map.of("approved", "900"), 200, null);
+        assertThat(application(id).path("payload").has("reason")).isFalse();
+        var cleared = get("/applications/" + id + "/field-changes", "employee", 200).path(1);
+        assertThat(cleared.path("before").path("reason").asText()).isEqualTo("合同调整");
+        assertThat(cleared.path("after").path("reason").isNull()).isTrue();
+        fill(task, "finance", id, Map.of("approved", "5000", "reason", "再次调整"), 200, null);
+        act(id, "finance", "APPROVE");
+        assertThat(task(id).getTaskDefinitionKey()).isEqualTo("large");
+    }
+
+    @Test
     void countersignMembersCannotChangeContentAfterAnOpinion() throws Exception {
         String id = submit("role:FINANCE", Map.of("approvalMode", "ALL"));
         Task mine = assigned(id, "finance");
@@ -111,11 +149,25 @@ class TaskFieldIntegrationTest {
         fill(other, "admin", id, Map.of("approved", "60"), 422, "TASK_FIELD_NOT_EDITABLE");
     }
 
+    private static FormSchema conditionalSchema() {
+        var editable = Map.of("review", FieldVisibility.EDITABLE);
+        return new FormSchema(3, List.of(number("claimed", true, null, null), number("approved", false, editable, null),
+                new Field("reason", "调整说明", FieldType.TEXT, true, null, null, null, null, null, null, null, null, editable, "approved > \"1000\"", null),
+                new Field("remark", "备注", FieldType.TEXT, false, null, null, null, null, null, null, null, null, null, "approved > \"1000\"", null)));
+    }
+    private JsonNode preview(Task task, String user, long version, Map<String, Object> values, int status) throws Exception {
+        return post("/tasks/" + task.getId() + "/fields/preview", user, UUID.randomUUID().toString(), Map.of("expectedVersion", version, "values", values), status);
+    }
+    private int changes(String id) { return jdbc.queryForObject("SELECT COUNT(*) FROM task_field_change WHERE application_id=?", Integer.class, id); }
+
     private String submit(String rule, Map<String, String> extra) throws Exception {
         var editable = Map.of("review", FieldVisibility.EDITABLE);
         var schema = new FormSchema(3, List.of(number("claimed", true, null, null), number("approved", false, editable, null),
                 new Field("secret", "内部说明", FieldType.TEXT, false, null, null, null, null, null, null, null, true, editable),
                 number("gap", false, null, new FieldCalculation(FieldCalculation.Operation.SUBTRACT, List.of("claimed", "approved"), null))));
+        return submit(rule, extra, schema);
+    }
+    private String submit(String rule, Map<String, String> extra, FormSchema schema) throws Exception {
         var review = new HashMap<>(extra); review.put("assigneeRule", rule);
         var graph = new Graph(List.of(new Node("start", "开始", NodeType.START, Map.of()), new Node("review", "财务核定", NodeType.USER_TASK, review),
                 new Node("gate", "金额判断", NodeType.EXCLUSIVE_GATEWAY, Map.of()), new Node("large", "大额审批", NodeType.USER_TASK, Map.of("assigneeRule", "user:manager")),
