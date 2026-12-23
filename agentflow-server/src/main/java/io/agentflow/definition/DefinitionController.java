@@ -55,10 +55,12 @@ public class DefinitionController {
     public ValidationResponse validate(@Valid @RequestBody GraphRequest request) {
         Actor actor = currentActor.actor();
         // 普通用户仍可检查图结构，但不得通过校验接口探测身份目录中的账号。
-        var validation = canManageDefinitions(actor)
+        boolean manager = canManageDefinitions(actor);
+        var validation = manager
                 ? service.inspect(actor.tenantId(), request.graph(), request.formSchema(), request.key())
                 : service.inspect(request.graph(), request.formSchema(), request.key());
-        return new ValidationResponse(validation.errors(), validation.branchDiagnostics(), validation.health().findings(), validation.health().samples());
+        var health = service.health(manager ? actor.tenantId() : null, request.graph(), request.formSchema(), request.key(), validation);
+        return new ValidationResponse(validation.errors(), validation.branchDiagnostics(), health.findings(), health.samples());
     }
 
     /** 只读地将旧条件转换为等价新版表达式，结果仍须由既有草稿用例保存。 */
