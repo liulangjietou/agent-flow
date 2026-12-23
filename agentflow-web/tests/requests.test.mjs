@@ -233,7 +233,7 @@ test('任务完成响应丢失后不自动批准，只在恢复时重发原任�
   globalThis.fetch = async (url, init) => {
     sent.push({ url, ...init })
     if (sent.length === 1) throw new TypeError('lost')
-    return Response.json({ taskId: 'task-original', action: 'APPROVE' })
+    return Response.json({ taskId: 'task-original', action: 'APPROVE', applicationStatus: 'IN_APPROVAL', version: 4, auditEventId: 'audit' })
   }
   await assert.rejects(api.taskAction('task-original', { action: 'APPROVE', expectedVersion: 3 }))
   await new Promise(resolve => setImmediate(resolve))
@@ -309,7 +309,10 @@ test('切用户后的旧响应不污染新页面，也不清理新用户未确�
 test('8个业务写均带新键，校验和认证不附加业务幂等键', async () => {
   writeRequests.setActor({ tenantId: 'demo', userId: 'endpoint-contract' })
   const sent = []
-  globalThis.fetch = async (url, init) => { sent.push({ url, ...init }); return Response.json({ id: 'ok' }) }
+  globalThis.fetch = async (url, init) => {
+    sent.push({ url, ...init })
+    return Response.json(url.endsWith('/actions') ? { taskId: 't', action: 'APPROVE', applicationStatus: 'IN_APPROVAL', version: 2, auditEventId: 'audit' } : { id: 'ok' })
+  }
   await api.createApplication({ businessNo: 'A', processKey: 'p', definitionVersion: 1, title: 'a', payload: {} })
   await api.updateApplication('a', { expectedVersion: 1, title: 'a', payload: {} })
   await api.submitApplication('a', 1)
