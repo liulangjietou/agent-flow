@@ -141,7 +141,8 @@ public class FlowableTaskFacade {
         var proxyOptions = proxies.forActor(actor, Instant.now()).options(task);
         var allowed = direct ? delegation(task).allowedActions(task.getAssignee() != null).stream()
                 .filter(action -> countersign == null || countersign.allows(action))
-                .filter(action -> action != TaskAction.RELEASE || responsibilities.priorApprovers(task).isEmpty()).toList()
+                .filter(action -> action != TaskAction.RELEASE
+                        || responsibilities.priorApprovers(task).isEmpty() && authorization.releasable(actor, task)).toList()
                 : proxyOptions.isEmpty() ? List.<TaskAction>of() : FlowableApprovalProxyAccess.DECISIONS;
         if (allowed.contains(TaskAction.APPROVE) && expenses.approvalFailure(application, task) != null) {
             allowed = allowed.stream().filter(action -> action != TaskAction.APPROVE).toList();
@@ -218,7 +219,7 @@ public class FlowableTaskFacade {
                 }
                 case RELEASE -> {
                     requireAssignee(task, actor);
-                    requireReleasable(task);
+                    requireReleasable(actor, task);
                     taskService.unclaim(taskId);
                     application.recordTaskAction(expectedVersion);
                     applicationRepository.update(application, expectedVersion);
@@ -341,10 +342,13 @@ public class FlowableTaskFacade {
         }
     }
 
-    /** 已有人同意并指定了下一位审批人，释放会让指定的人失去责任，只能转交或作出决定。 */
-    private void requireReleasable(Task task) {
+    /** 已有人同意并指定了下一位审批人，或释放后没有有效候选人能接手时，只能转交或作出决定。 */
+    private void requireReleasable(Actor actor, Task task) {
         if (!responsibilities.priorApprovers(task).isEmpty()) {
             throw new DomainException(ErrorCode.TASK_RELEASE_AFTER_APPROVAL, "An appended approval task cannot be released");
+        }
+        if (!authorization.releasable(actor, task)) {
+            throw new DomainException(ErrorCode.TASK_RELEASE_WITHOUT_CANDIDATE, "No eligible candidate can take over the released task");
         }
     }
 

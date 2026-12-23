@@ -13,12 +13,16 @@ import io.agentflow.common.Actor;
 import io.agentflow.common.DomainException;
 import io.agentflow.organization.ApprovalProxyUse;
 import org.flowable.engine.TaskService;
+import org.flowable.identitylink.api.IdentityLinkInfo;
+import org.flowable.identitylink.api.IdentityLinkType;
 import org.flowable.task.api.Task;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.HashSet;
 import java.util.UUID;
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * 通用审批与财务任务操作共用的实时任务授权，不能以历史参与或管理员身份代替当前候选关系。
@@ -117,9 +121,33 @@ public class FlowableTaskAuthorization {
     public boolean canAct(Actor actor, Task task) {
         if (!actor.hasRole(SystemRole.APPROVER) || !actor.tenantId().equals(String.valueOf(task.getProcessVariables().get("tenantId")))) return false;
         if (actor.userId().equals(task.getAssignee())) return responsibilities.allows(task, actor.userId());
-        if (task.getAssignee() != null) return false;
-        return task.getIdentityLinks().stream().anyMatch(link -> actor.userId().equals(link.getUserId())
+        return task.getAssignee() == null && candidate(actor, task);
+    }
+
+    /**
+     * 释放后任务只能由候选人重新领取；没有任何有效候选人时释放会让任务无人可办，必须改用转交。
+     * 释放人自身仍是候选时直接成立，因为身份源角色的成员不一定能由本地目录列出。
+     */
+    public boolean releasable(Actor actor, Task task) {
+        if (candidate(actor, task)) return true;
+        var users = new HashSet<String>();
+        var roles = new HashSet<String>();
+        candidateLinks(task).forEach(link -> {
+            if (link.getUserId() != null) users.add(link.getUserId());
+            if (link.getGroupId() != null) roles.add(link.getGroupId());
+        });
+        if (users.isEmpty() && roles.isEmpty()) return false;
+        return !responsibilities.allowedTargets(task, recipients.members(actor.tenantId(), users, roles)).isEmpty();
+    }
+
+    /** 参与、代理和前序同意等关系只用于记录与读取，不能当作办理候选。 */
+    private boolean candidate(Actor actor, Task task) {
+        return candidateLinks(task).anyMatch(link -> actor.userId().equals(link.getUserId())
                 || link.getGroupId() != null && actor.hasRole(link.getGroupId())) && responsibilities.allows(task, actor.userId());
+    }
+
+    private static Stream<? extends IdentityLinkInfo> candidateLinks(Task task) {
+        return task.getIdentityLinks().stream().filter(link -> IdentityLinkType.CANDIDATE.equals(link.getType()));
     }
 
     /** 费用策略已展开为人员候选；分页查询在计数前排除失权原候选，不改写历史名单。 */

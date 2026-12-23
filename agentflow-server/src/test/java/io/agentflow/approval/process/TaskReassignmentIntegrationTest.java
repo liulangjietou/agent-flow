@@ -197,11 +197,108 @@ class TaskReassignmentIntegrationTest {
         assertThat(actions(app)).containsOnlyOnce("REASSIGN");
     }
 
-    private void deactivate(String user) {
-        var remaining = directory.approvers("demo").stream().filter(value -> !user.equals(value)).toList();
+    @Test
+    void aDirectAssigneeWithoutCandidatesCannotReleaseButCanStillTransfer() throws Exception {
+        String app = submitted(Map.of("assigneeRule", "user:manager"));
+        Task task = pending(app).get(0);
+        assertThat(allowed(task, "manager")).contains("TRANSFER", "APPROVE").doesNotContain("RELEASE");
+        assertThat(decide(task, "manager", "RELEASE", 2, 422).path("code").asText()).isEqualTo("TASK_RELEASE_WITHOUT_CANDIDATE");
+        assertThat(pending(app).get(0).getAssignee()).isEqualTo("manager");
+        assertThat(read("/api/v1/tasks/" + task.getId(), "manager", 200).path("version").asLong()).isEqualTo(2);
+        assertThat(actions(app)).doesNotContain("RELEASE");
+        send("/api/v1/tasks/" + task.getId() + "/actions", "manager", Map.of("action", "TRANSFER", "targetUser", "bob", "expectedVersion", 2), 200, null);
+        assertThat(allowed(task, "bob")).doesNotContain("RELEASE");
+        act(task, "bob", 3, 200);
+        assertThat(conclusion(app)).isEqualTo("APPROVED");
+    }
+
+    @Test
+    void aClaimedPoolTaskCanBeReleasedAndTakenByAnotherCandidate() throws Exception {
+        String app = submitted(Map.of("assigneeRule", "role:FINANCE"));
+        Task task = pending(app).get(0);
+        decide(task, "finance", "CLAIM", 2, 200);
+        assertThat(allowed(task, "finance")).contains("RELEASE");
+        decide(task, "finance", "RELEASE", 3, 200);
+        assertThat(pending(app).get(0).getAssignee()).isNull();
+        decide(task, "admin", "CLAIM", 4, 200);
+        act(task, "admin", 5, 200);
+        assertThat(conclusion(app)).isEqualTo("APPROVED");
+    }
+
+    @Test
+    void releaseFollowsTheCandidatesThatRemainEligibleRatherThanTheCurrentHolder() throws Exception {
+        String app = submitted(Map.of("assigneeRule", "role:FINANCE"));
+        Task task = pending(app).get(0);
+        decide(task, "finance", "CLAIM", 2, 200);
+        send("/api/v1/tasks/" + task.getId() + "/actions", "finance", Map.of("action", "TRANSFER", "targetUser", "bob", "expectedVersion", 3), 200, null);
+        // Bob 本人不在候选池，但池中仍有有效人员，可以退回候选池。
+        assertThat(allowed(task, "bob")).contains("RELEASE");
+        deactivate("finance", "admin");
+        assertThat(allowed(task, "bob")).doesNotContain("RELEASE");
+        assertThat(decide(task, "bob", "RELEASE", 4, 422).path("code").asText()).isEqualTo("TASK_RELEASE_WITHOUT_CANDIDATE");
+        assertThat(pending(app).get(0).getAssignee()).isEqualTo("bob");
+    }
+
+    @Test
+    void historicalAndProxyLinksAreNotCandidates() throws Exception {
+        String app = submitted(Map.of("assigneeRule", "user:manager"));
+        Task task = pending(app).get(0);
+        for (String type : List.of("participant", FlowableProxyParticipation.PRINCIPAL_LINK)) tasks.addUserIdentityLink(task.getId(), "bob", type);
+        assertThat(allowed(task, "manager")).doesNotContain("RELEASE");
+        decide(task, "manager", "RELEASE", 2, 422);
+        // 历史上已经无人办理的任务同样只认候选关系，不能凭其他链接办理。
+        tasks.setAssignee(task.getId(), null);
+        read("/api/v1/tasks/" + task.getId(), "bob", 403);
+    }
+
+    @Test
+    void anAlreadyUnassignedLegacyTaskRecoversThroughAdministratorReassignment() throws Exception {
+        String app = submitted(Map.of("assigneeRule", "user:manager"));
+        Task task = pending(app).get(0);
+        // 直接写成旧版本释放后留下的状态，不依赖现在已禁止的操作。
+        tasks.setAssignee(task.getId(), null);
+        read("/api/v1/tasks/" + task.getId(), "manager", 403);
+        assertThat(read(runtime(app) + "/tasks", "admin", 200).get(0).path("effectiveApprovers")).isEmpty();
+        reassign(app, task, "bob", 2, 200);
+        act(task, "bob", 3, 200);
+        assertThat(conclusion(app)).isEqualTo("APPROVED");
+    }
+
+    @Test
+    void concurrentReleaseAndTransferApplyOnlyOnce() throws Exception {
+        String app = submitted(Map.of("assigneeRule", "role:FINANCE"));
+        Task task = pending(app).get(0); String path = "/api/v1/tasks/" + task.getId() + "/actions";
+        decide(task, "finance", "CLAIM", 2, 200);
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var release = pool.submit(() -> { start.await(); return raw(path, "finance", Map.of("action", "RELEASE", "expectedVersion", 3)); });
+            var transfer = pool.submit(() -> { start.await(); return raw(path, "finance", Map.of("action", "TRANSFER", "targetUser", "bob", "expectedVersion", 3)); });
+            start.countDown();
+            int first = release.get(20, java.util.concurrent.TimeUnit.SECONDS), second = transfer.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(first == 200 ^ second == 200).as("release=%s transfer=%s", first, second).isTrue();
+            assertThat(pending(app).get(0).getAssignee()).isEqualTo(first == 200 ? null : "bob");
+            assertThat(actions(app).stream().filter(List.of("RELEASE", "TRANSFER")::contains)).hasSize(1);
+        } finally { pool.shutdownNow(); }
+    }
+
+    private List<String> allowed(Task task, String user) throws Exception {
+        var values = new java.util.ArrayList<String>();
+        read("/api/v1/tasks/" + task.getId(), user, 200).path("allowedActions").forEach(value -> values.add(value.asText()));
+        return values;
+    }
+    private JsonNode decide(Task task, String user, String action, long version, int expected) throws Exception {
+        return send("/api/v1/tasks/" + task.getId() + "/actions", user, Map.of("action", action, "expectedVersion", version), expected, null);
+    }
+    private int raw(String path, String user, Map<String, Object> body) throws Exception {
+        return mvc.perform(post(path).header("Authorization", token(user)).header("Idempotency-Key", UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON).content(json.write(body))).andReturn().getResponse().getStatus();
+    }
+    private void deactivate(String... users) {
+        var inactive = Set.of(users);
+        var remaining = directory.approvers("demo").stream().filter(value -> !inactive.contains(value)).toList();
         doReturn(remaining).when(directory).approvers("demo");
-        doReturn(false).when(directory).eligible("demo", user);
-        doAnswer(call -> ((List<?>) call.callRealMethod()).stream().filter(value -> !user.equals(value)).toList())
+        for (String user : users) doReturn(false).when(directory).eligible("demo", user);
+        doAnswer(call -> ((List<?>) call.callRealMethod()).stream().filter(value -> !inactive.contains(value)).toList())
                 .when(directory).members(anyString(), any(), any());
     }
     private String submitted(Map<String, String> review) throws Exception { return submitted(review, "alice"); }
