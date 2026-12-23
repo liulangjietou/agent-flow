@@ -5,7 +5,7 @@
         <bind name="position" value="0"/>
         SELECT e.id,e.event_id,e.aggregate_type,e.aggregate_id,e.aggregate_version,e.action,e.actor_id,e.occurred_at,
                a.id AS linked_id,a.business_no,a.title
-        FROM audit_event e LEFT JOIN approval_application a
+        FROM audit_event_history e LEFT JOIN approval_application a
           ON a.tenant_id=e.tenant_id AND a.id=COALESCE(e.application_id,
               CASE WHEN e.aggregate_type='Application' THEN e.aggregate_id ELSE NULL END)
         WHERE e.tenant_id=<bind name="argument1" value="parameters[position]"/><bind name="position" value="position+1"/>#{argument1}
