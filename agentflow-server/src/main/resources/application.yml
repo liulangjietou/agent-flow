@@ -65,6 +65,9 @@ agentflow:
     verification-worker-enabled: ${AGENTFLOW_INVOICE_VERIFICATION_WORKER_ENABLED:true}
     max-wallet-bytes: ${AGENTFLOW_INVOICE_MAX_WALLET_BYTES:1073741824}
     max-wallet-uploads: ${AGENTFLOW_INVOICE_MAX_WALLET_UPLOADS:1000}
+  finance-consistency:
+    # 单据停留在同一付款状态超过该时长时提醒；只影响标记，不触发处理。
+    attention-after: ${AGENTFLOW_FINANCE_CONSISTENCY_ATTENTION_AFTER:PT24H}
   finance-gateway:
     enabled: ${AGENTFLOW_FINANCE_GATEWAY_ENABLED:false}
     tenants: {}

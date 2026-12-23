@@ -56030,6 +56030,111 @@
         ]
       }
     },
+    "/api/v1/reports/finance-consistency": {
+      "get": {
+        "operationId": "financeConsistency",
+        "tags": [
+          "费用报销"
+        ],
+        "summary": "核对单据、应付占用与付款是否一致",
+        "description": "FINANCE 只读检查。采购付款沿用原采购轮次的读取权限，报销沿用费用财务报表的可读范围；不可读的单据既不列出也不计数。日期为当前轮次的 UTC 提交日，规则与费用财务报表相同。退回、撤回和批准后保留占用属于正常；已批准但未授权只表示等待。结论取自已保存的状态，接口不查询外部系统，也不释放占用、付款或重试。",
+        "x-access": "FINANCE + original round readable",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinanceConsistencyResult"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "不缓存财务与权限快照",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_EXPENSE_REPORT_QUERY：日期无效，或包含 from、to 以外的参数",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "FINANCE_CONSISTENCY_RANGE_TOO_LARGE：所选日期内未完成的采购付款或报销超过 1000 份，须缩小范围",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "提交开始 UTC 日期，默认 to 减 29 天",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "提交结束 UTC 日期，包含该日，默认今天",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/expense-reports/{id}/revoke": {
       "post": {
         "operationId": "revokeExpenseReport",
@@ -107514,6 +107619,200 @@
           "comment": {
             "type": "string",
             "maxLength": 2000
+          }
+        }
+      },
+      "FinanceConsistencyItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "kind",
+          "reason",
+          "source",
+          "businessId",
+          "applicationId",
+          "businessNo",
+          "title",
+          "applicationStatus",
+          "roundNo",
+          "reservedRoundNo",
+          "stage",
+          "operationId",
+          "operationStatus",
+          "since",
+          "attentionAt",
+          "overdue"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "MISMATCH",
+              "UNKNOWN_RESULT",
+              "ACTION_REQUIRED",
+              "PROCESSING",
+              "WAITING_AUTHORIZATION"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "RESERVATION_NOT_RELEASED",
+              "RESERVATION_ROUND_MISMATCH",
+              "RESERVATION_BINDING_MISMATCH",
+              "RESERVATION_MISSING",
+              "AUTHORIZED_AFTER_STOP",
+              "EXTERNAL_CONFLICT",
+              "RESULT_UNKNOWN",
+              "RESULT_NOT_FOUND",
+              "ATTEMPT_ENDED",
+              "PAYMENT_REVERSED",
+              "EXTERNAL_PROCESSING",
+              "AWAITING_CASHIER",
+              "AWAITING_SETTLEMENT",
+              "AWAITING_LOCAL_COMPLETION",
+              "AUTHORIZATION_PENDING"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "PROCUREMENT_PAYMENT",
+              "EXPENSE"
+            ]
+          },
+          "businessId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "applicationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "businessNo": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "applicationStatus": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "IN_APPROVAL",
+              "RETURNED",
+              "WITHDRAWN",
+              "REJECTED",
+              "APPROVED",
+              "REVOKED",
+              "CANCELLED"
+            ]
+          },
+          "roundNo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "当前提交轮次"
+          },
+          "reservedRoundNo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "未结束占用所属轮次，仅占用类结论返回"
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "HOLD",
+              "PAYMENT",
+              "SETTLEMENT",
+              null
+            ],
+            "description": "当前结论所依据的外部阶段"
+          },
+          "operationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "原授权、核销或占用编号",
+            "format": "uuid"
+          },
+          "operationStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "原操作已保存的状态"
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "当前事实的开始时间",
+            "format": "date-time"
+          },
+          "attentionAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "超过该时间仍未变化时提醒，确认不一致不设时限",
+            "format": "date-time"
+          },
+          "overdue": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FinanceConsistencyResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "observedAt",
+          "from",
+          "to",
+          "attentionAfterSeconds",
+          "incomplete",
+          "items"
+        ],
+        "properties": {
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "attentionAfterSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "部署配置的提醒时限"
+          },
+          "incomplete": {
+            "type": "boolean",
+            "description": "true 表示有单据的数据无法读取而没有列出"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinanceConsistencyItem"
+            }
           }
         }
       }

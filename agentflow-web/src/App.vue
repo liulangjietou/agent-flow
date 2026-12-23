@@ -103,6 +103,7 @@ const MyApprovalProxies = defineAsyncComponent(() => import('./components/MyAppr
 const ApprovalProxyManager = defineAsyncComponent(() => import('./components/ApprovalProxyManager.vue'))
 const BusinessCalendars = defineAsyncComponent(() => import('./components/BusinessCalendars.vue'))
 const ApprovalOperations = defineAsyncComponent(() => import('./components/ApprovalOperations.vue'))
+const FinanceConsistency = defineAsyncComponent(() => import('./components/FinanceConsistency.vue'))
 const ExpenseFinancialReporting = defineAsyncComponent(() => import('./components/ExpenseFinancialReporting.vue'))
 const ApiReference = defineAsyncComponent(() => import('./components/ApiReference.vue'))
 const DefinitionSimulation = defineAsyncComponent(() => import('./components/DefinitionSimulation.vue'))
@@ -1845,7 +1846,10 @@ onUnmounted(() => { stopRouteGuard(); sessionKeeper.stop(); workspaceEvents.disc
         <ApiReference v-else-if="page === 'api'" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" />
         <PortableTemplate v-else-if="page === 'transfer' && canManageDefinitions" :key="actorScope" :current="comparisonInput" :locked="busy || writesBlocked || confirmationOpen" :scope-key="actorScope" :has-unsaved-definition="!readonlyDefinition && dirty" @import="importTemplate" @back="page = 'designer'" />
         <FirstWorkflow :enterprise-auth="authOptions?.mode === 'OIDC'" v-else-if="page === 'guide' && canInspectSystem" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" @templates="page = 'templates'" @import="page = 'transfer'" @examples="page = 'examples'" @new="newDefinition()" @edit="openSavedDefinition" @apply="startGuidedApplication" @open="recordApplicationId = $event" @checks="page = 'system'" @workbench="page = 'workbench'" @organization="page = 'organization'" />
-        <ExpenseFinancialReporting v-else-if="page === 'expense-reports' && canReadFinancialReports" :key="financialReportScope" :scope-key="financialReportScope" :refresh-version="templateRefresh" />
+        <template v-else-if="page === 'expense-reports' && canReadFinancialReports">
+          <ExpenseFinancialReporting :key="financialReportScope" :scope-key="financialReportScope" :refresh-version="templateRefresh" />
+          <FinanceConsistency :key="financialReportScope + ':consistency'" :scope-key="financialReportScope" :refresh-version="templateRefresh" @open="recordApplicationId = $event" />
+        </template>
         <ApprovalOperations v-else-if="page === 'operations' && canInspectSystem" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" @open="recordApplicationId = $event" />
         <AccountMappingManager v-else-if="page === 'account-mappings' && canConfigureFinance" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />
         <ExpenseConfigurationManager v-else-if="page === 'expense-configuration' && canConfigureFinance" :key="actorScope" :scope-key="actorScope" :refresh-version="templateRefresh" :locked="busy || writesBlocked" />

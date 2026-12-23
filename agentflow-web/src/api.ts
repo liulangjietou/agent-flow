@@ -1024,6 +1024,7 @@ export const api = {
   compareDefinition: (baselineId: string, body: ComparisonInput, signal: AbortSignal) => request<ComparisonResult>('/process-definitions/' + encodeURIComponent(baselineId) + '/compare', { method: 'POST', body: JSON.stringify(body), signal }),
   simulateDesign: (body: SimulationInput, signal: AbortSignal) => request<SimulationResult>('/process-definitions/simulate', { method: 'POST', body: JSON.stringify(body), signal }),
   previewFields: (body: FieldPreviewInput, signal: AbortSignal) => request<FieldPreviewResult>('/process-definitions/field-preview', { method: 'POST', body: JSON.stringify(body), signal }),
+  financeConsistency: (filter: { from: string; to: string }, signal: AbortSignal) => request<unknown>('/reports/finance-consistency' + historyQuery(filter), { signal }),
   expenseFinancialReport: (filter: FinancialFilter, signal: AbortSignal) => request<unknown>('/reports/expense-finance' + historyQuery(filter), { signal }),
   approvalDiagnoses: (filter: DiagnosisFilter & { cursor?: string }, signal: AbortSignal) => request<DiagnosisPage>('/operations/approval-diagnoses' + historyQuery(filter), { signal }),
   approvalOperations: (filter: OperationsFilter, signal: AbortSignal) => request<OperationsReport>('/operations/approvals' + historyQuery(filter), { signal }),

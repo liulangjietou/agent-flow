@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.agentflow.finance.consistency.mapper.FinanceConsistencyMapper">
+    <!-- 提交轮次缺失本身就是需要核查的数据，因此用左连接并退回到单据创建时间筛选。 -->
+    <select id="procurements" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT p.id,p.application_id,a.business_no,a.title,a.status,s.round_no submitted_round,s.completed_at,s.submitted_at,
+               r.id reservation_id,r.round_no reservation_round,r.held_at,
+               CASE WHEN EXISTS (SELECT 1 FROM procurement_payable_reservation e WHERE e.tenant_id=p.tenant_id AND e.request_id=p.id AND e.round_no=a.round_no
+                    AND (e.settled_at IS NOT NULL OR e.adjusted_at IS NOT NULL)) THEN 1 ELSE 0 END ended,
+               x.id authorization_id,x.authorized_at,
+               h.status hold_status,h.updated_at hold_at,o.status payment_status,o.updated_at payment_at,
+               t.id settlement_id,t.status settlement_status,t.updated_at settlement_at
+        FROM procurement_payment p
+        JOIN approval_application a ON a.tenant_id=p.tenant_id AND a.id=p.application_id
+        LEFT JOIN approval_submission_round s ON s.tenant_id=a.tenant_id AND s.application_id=a.id AND s.round_no=a.round_no
+        LEFT JOIN procurement_payable_reservation r ON r.tenant_id=p.tenant_id AND r.active_request_id=p.id
+        LEFT JOIN supplier_payment_authorization x ON x.tenant_id=p.tenant_id AND x.active_request_id=p.id
+        LEFT JOIN supplier_payable_hold_operation h ON h.tenant_id=x.tenant_id AND h.id=x.id
+        LEFT JOIN supplier_payment_operation o ON o.tenant_id=x.tenant_id AND o.id=x.id
+        LEFT JOIN supplier_payable_settlement_operation t ON t.tenant_id=x.tenant_id AND t.active_payment_id=x.id
+        WHERE p.tenant_id=#{tenant} AND COALESCE(s.submitted_at,p.created_at)&gt;=#{start} AND COALESCE(s.submitted_at,p.created_at)&lt;#{end}
+          AND (r.id IS NOT NULL
+            OR h.status='RECONCILING' OR o.status='RECONCILING' OR t.status='RECONCILING'
+            OR (x.id IS NOT NULL AND a.status IN ('REJECTED','CANCELLED','REVOKED'))
+            OR (a.status IN ('IN_APPROVAL','RETURNED','WITHDRAWN','APPROVED') AND s.round_no IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM procurement_payable_reservation e WHERE e.tenant_id=p.tenant_id AND e.request_id=p.id AND e.round_no=a.round_no
+                    AND (e.settled_at IS NOT NULL OR e.adjusted_at IS NOT NULL))))
+        ORDER BY COALESCE(s.submitted_at,p.created_at),p.id LIMIT #{limit}
+    </select>
+
+    <select id="expenses" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT e.id,e.application_id,a.business_no,a.title,a.status,s.round_no submitted_round,s.completed_at,s.submitted_at,
+               x.id authorization_id,x.authorized_at,o.status payment_status,o.updated_at payment_at
+        FROM expense_report e
+        JOIN approval_application a ON a.tenant_id=e.tenant_id AND a.id=e.application_id
+        JOIN approval_submission_round s ON s.tenant_id=a.tenant_id AND s.application_id=a.id AND s.round_no=a.round_no
+        LEFT JOIN payment_authorization x ON x.tenant_id=e.tenant_id AND x.business_type='EXPENSE' AND x.active_business_id=e.id
+        LEFT JOIN payment_operation o ON o.tenant_id=x.tenant_id AND o.id=x.id
+        WHERE e.tenant_id=#{tenant} AND s.submitted_at&gt;=#{start} AND s.submitted_at&lt;#{end}
+          AND ((a.status='APPROVED' AND (o.status IS NULL OR o.status&lt;&gt;'SUCCEEDED'))
+            OR (x.id IS NOT NULL AND a.status IN ('REJECTED','CANCELLED','REVOKED')))
+        ORDER BY s.submitted_at,e.id LIMIT #{limit}
+    </select>
+</mapper>

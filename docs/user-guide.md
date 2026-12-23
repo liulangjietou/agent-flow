@@ -643,6 +643,8 @@ flowchart LR
 
 报表分别按币种展示，不按当前汇率混成一个总额。当前借款余额、事前额度和凭证/付款积压是生成时存量，不是筛选日期末的历史余额。跨类别轮次计数不可简单相加；空样本、未知依据和不适用指标不能当成零。
 
+同一页面的“单据与付款一致性”核对审批结论、应付占用和付款进展，列出需要核查的单据。分类和处理方法见[单据与付款一致性检查](finance-consistency.md)。检查不会释放占用或发起付款。
+
 详见[站内消息](notification-inbox.md)、[通知偏好](notification-preferences.md)、[投递](notification-delivery.md)、[评论](application-comments.md)、[历史](approval-history.md)、[审计](audit-search.md)、[运营](approval-operations.md)和[财务报表](expense-financial-reporting.md)。
 
 ## 失败与结果未知时的恢复
