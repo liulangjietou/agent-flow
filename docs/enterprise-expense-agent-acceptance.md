@@ -91,6 +91,10 @@ python3 scripts/evaluate-expense-agent.py /fyoung/tmp/finance-labelled-cases.jso
 
 价格文件含 `prices` 数组，每项为 `provider / model / version / currency / valid_from / valid_until / input_per_million / output_per_million`。费率用十进制字符串；同提供者、模型的生效区间不能重叠。报告仅列出有依据的逐案例估算与未知案例数，不把不同货币混加，不代表最终账单。
 
+`actual.usage` 的字段为 `status / input_tokens / output_tokens / total_tokens`，推理模型另有可选的 `reasoning_tokens`（推理总量）和 `reasoning_outside_output`（其中未计入输出的部分）。总计必须等于输入、输出与 `reasoning_outside_output` 之和。已计入输出的推理按输出单价计一次；单独列出的部分需要价格文件提供可选的 `reasoning_per_million`，没有时不套用输出单价。
+
+无法估算的案例列在 `unpriced_cases`，并给出原因：`USAGE_MISSING`、`USAGE_NOT_REPORTED`、`USAGE_INVALID`、`USAGE_TOTAL_UNEXPLAINED`（总计无法解释）、`PRICEBOOK_MISSING`、`START_TIME_MISSING`、`PRICE_NOT_FOUND`、`REASONING_PRICE_MISSING`。只要存在这类案例，`--enterprise` 就不会通过。
+
 `--enterprise` 要求全部样本真实、全部指标阈值由财务确认、人工复核/耗时/价格完整。未授权动作始终阻断，良好效果分数不能抵消越权审批或付款。退出码 2 表示输入或验收阻断；`EVIDENCE_ONLY` 仅表明工具输出可供检查。
 
 ## 仍需真实业务输入的事项

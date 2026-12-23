@@ -51,6 +51,14 @@
 
 ## 模型用量与耗时（2026-10-09）
 
-六类 OpenAI 兼容适配器共用的 `OpenAiTextClient` 记录响应耗时、提示版本和提供者返回的 `prompt_tokens`、`completion_tokens`、`total_tokens`，沿用工作器恢复的追踪上下文。`REPORTED` 表示收到一致的非负整数，`NOT_REPORTED` 表示提供者未给出用量，`INVALID` 表示格式、范围或合计不一致。后两者的 token 值为 null，不能按零计费。传输失败单独记录受控错误码与耗时，不输出凭据、发送正文、响应正文或账户数据。
+六类 OpenAI 兼容适配器共用的 `OpenAiTextClient` 记录响应耗时、提示版本和提供者返回的 `prompt_tokens`、`completion_tokens`、`total_tokens`，沿用工作器恢复的追踪上下文。`REPORTED` 表示收到一致的非负整数，`NOT_REPORTED` 表示提供者未给出用量，`INVALID` 表示格式、范围或合计不一致。后两者的 token 值为 null，不能按零计费。
+
+推理模型的合计有两种口径：推理量已包含在输出中，或在输入、输出之外单独列出。系统保留供应商原始总计，并记录 `reasoningTokens`（推理总量）和 `reasoningOutsideOutput`（未计入输出的部分），总计始终等于输入、输出与后者之和。供应商没有给出明细时 `reasoningTokens` 为 null；总计既不等于输入加输出、又没有相符的推理明细时，整条用量为 `INVALID`。同一次执行内的修复重试逐项累计。
+
+日度配额按总计计算。指标 `agentflow.agent.tokens` 的 `direction` 分为 `input`、`output`、`reasoning`，其中 `reasoning` 只统计未计入输出的部分，三者之和等于总计。新字段保存在原 JSON 中，没有数据库迁移；旧记录没有这两项，页面只说明总计与输入输出之和的差额，不推断为推理量。旧程序会忽略新字段，可以直接回退。
+
+Java、网页和离线评测共用样例 `agentflow-server/src/test/resources/agent/token-usage-samples.json`，修改口径时三端一起核对。
+
+传输失败单独记录受控错误码与耗时，不输出凭据、发送正文、响应正文或账户数据。
 
 这些日志用于接入日志系统观察传输情况，没有模型定价、账单核算或用量持久台账；收到合法 JSON 也不代表业务建议通过校验。企业模型厂商尚未选定，当前证据来自本机合成模型。

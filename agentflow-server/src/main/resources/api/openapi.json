@@ -104738,6 +104738,32 @@
                 "type": "null"
               }
             ]
+          },
+          "reasoningTokens": {
+            "description": "推理总量；提供者未给出明细或为旧记录时为 null，不按零处理。",
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoningOutsideOutput": {
+            "description": "推理量中未计入 outputTokens 的部分，totalTokens 等于输入、输出与此项之和；旧记录为 null。",
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -104756,7 +104782,9 @@
           "usageStatus",
           "inputTokens",
           "outputTokens",
-          "totalTokens"
+          "totalTokens",
+          "reasoningTokens",
+          "reasoningOutsideOutput"
         ],
         "additionalProperties": false
       },

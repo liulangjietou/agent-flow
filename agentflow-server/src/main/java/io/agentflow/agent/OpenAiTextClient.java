@@ -102,8 +102,9 @@ final class OpenAiTextClient {
             if (response.statusCode() != 200) throw new AssistModelPort.ModelFailure(AssistRun.Failure.MODEL_UNAVAILABLE);
             var reply = parse(provider, promptVersion, new String(response.body(), StandardCharsets.UTF_8));
             var usage = reply.usage();
-            LOG.info("Agent model response received, errorCode={}, promptVersion={}, elapsedMs={}, usageStatus={}, inputTokens={}, outputTokens={}, totalTokens={}",
-                    "NONE", promptVersion, elapsed(started), usage.status(), usage.inputTokens(), usage.outputTokens(), usage.totalTokens());
+            LOG.info("Agent model response received, errorCode={}, promptVersion={}, elapsedMs={}, usageStatus={}, inputTokens={}, outputTokens={}, totalTokens={}, reasoningTokens={}, reasoningOutsideOutput={}",
+                    "NONE", promptVersion, elapsed(started), usage.status(), usage.inputTokens(), usage.outputTokens(), usage.totalTokens(),
+                    usage.reasoningTokens(), usage.reasoningOutsideOutput());
             return reply;
         } catch (AssistModelPort.ModelFailure failure) {
             logFailure(promptVersion, started, failure.failure()); throw failure;
@@ -167,24 +168,19 @@ final class OpenAiTextClient {
         LOG.error("Agent model request failed, errorCode={}, promptVersion={}, elapsedMs={}", failure, promptVersion, elapsed(started));
     }
 
-    /** 不把未报告或异常用量补成零；兼容推理模型单独上报 reasoning_tokens 时的合计关系。 */
+    /** 不把未报告或异常用量补成零；合计必须等于输入加输出，或再加上单独列出的推理量，否则无法核对。 */
     static Usage usage(JsonNode node) {
-        if (node.isMissingNode() || node.isNull()) return new Usage(UsageStatus.NOT_REPORTED, null, null, null);
+        if (node.isMissingNode() || node.isNull()) return Usage.unknown(UsageStatus.NOT_REPORTED);
         var input = node.path("prompt_tokens"); var output = node.path("completion_tokens"); var total = node.path("total_tokens");
         if (!tokenCount(input) || !tokenCount(output) || !tokenCount(total)
-                || input.longValue() > Long.MAX_VALUE - output.longValue()) {
-            return new Usage(UsageStatus.INVALID, null, null, null);
-        }
-        long sum = input.longValue() + output.longValue();
-        long reportedTotal = total.longValue();
-        if (sum != reportedTotal) {
-            var reasoning = node.path("completion_tokens_details").path("reasoning_tokens");
-            if (!tokenCount(reasoning) || sum > Long.MAX_VALUE - reasoning.longValue()
-                    || sum + reasoning.longValue() != reportedTotal) {
-                return new Usage(UsageStatus.INVALID, null, null, null);
-            }
-        }
-        return new Usage(UsageStatus.REPORTED, input.longValue(), output.longValue(), reportedTotal);
+                || input.longValue() > Long.MAX_VALUE - output.longValue()) return Usage.unknown(UsageStatus.INVALID);
+        var detail = node.path("completion_tokens_details").path("reasoning_tokens");
+        Long reasoning = tokenCount(detail) ? detail.longValue() : null;
+        long outsideOutput = total.longValue() - input.longValue() - output.longValue();
+        if (outsideOutput != 0 && (reasoning == null || reasoning != outsideOutput)) return Usage.unknown(UsageStatus.INVALID);
+        // 合计已等于输入加输出时推理量只能包含在输出内；超过输出的明细自相矛盾，按未知处理。
+        if (outsideOutput == 0 && reasoning != null && reasoning > output.longValue()) reasoning = null;
+        return new Usage(UsageStatus.REPORTED, input.longValue(), output.longValue(), total.longValue(), reasoning, outsideOutput);
     }
     private static boolean tokenCount(JsonNode node) { return node.isIntegralNumber() && node.canConvertToLong() && node.longValue() >= 0; }
 
@@ -196,9 +192,18 @@ final class OpenAiTextClient {
 
     /**
      * 提供者报告的用量只用于观测，不能据此推算费用或认定业务执行成功。
+     * 合计始终等于输入、输出与 reasoningOutsideOutput 之和；reasoningTokens 是推理总量，明细缺失时为空。
      * @author owlzhangfq@gmail.com
      */
-    record Usage(UsageStatus status, Long inputTokens, Long outputTokens, Long totalTokens) { }
+    record Usage(UsageStatus status, Long inputTokens, Long outputTokens, Long totalTokens, Long reasoningTokens, Long reasoningOutsideOutput) {
+        /** 提供者没有推理明细，合计等于输入加输出。 */
+        Usage(UsageStatus status, Long inputTokens, Long outputTokens, Long totalTokens) {
+            this(status, inputTokens, outputTokens, totalTokens, null, status == UsageStatus.REPORTED ? 0L : null);
+        }
+
+        /** 未报告或无法核对时各项均未知。 */
+        static Usage unknown(UsageStatus status) { return new Usage(status, null, null, null); }
+    }
 
     /**
      * 区分真实零用量、缺失用量和格式错误。
