@@ -471,7 +471,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       NOTIFICATION_DUPLICATE_ACK_REQUIRED: '接收方可能已经收到，请明确确认可能重复后再重试。',
       TASK_FIELD_NOT_EDITABLE: '当前节点不能修改这些字段，请刷新任务后重试。', TASK_FIELD_CHANGE_CONFLICT: '内容没有变化，或修改会清除、影响你无权修改的其他字段，未保存。',
       TASK_RETURN_TARGET_UNAVAILABLE: '不能退回到所选节点，请刷新任务后重新选择。', TASK_ROUTING_UNSUPPORTED: '这类申请的审批步骤是固定的，不能退回节点或追加审批人。',
-      TASK_RELEASE_AFTER_APPROVAL: '上一位审批人已同意并指定由你继续审批，请直接作出决定或转交。', APPROVAL_REJECTION_POLICY_INVALID: '按票统计驳回只适用于“任一人通过”和“按比例会签”。',
+      TASK_RELEASE_AFTER_APPROVAL: '上一位审批人已同意并指定由你继续审批，请直接作出决定或转交。', TASK_RELEASE_WITHOUT_CANDIDATE: '释放后没有其他人可以领取这项任务，请作出决定或转交给其他审批人。', APPROVAL_REJECTION_POLICY_INVALID: '按票统计驳回只适用于“任一人通过”和“按比例会签”。',
       SELF_SERVICE_PROXY_DISABLED: '本系统未开放自助设置代理，请联系管理员。',
       START_SCOPE_DENIED: '你不在这个流程的可发起范围内，请联系流程管理员。', INVALID_START_SCOPE: '发起范围无效，请核对所选人员和调整说明。',
       URGE_TOO_FREQUENT: '刚刚已经提醒过处理人，请稍后再催办。', URGE_NO_RECIPIENTS: '当前没有可以提醒的其他处理人。',

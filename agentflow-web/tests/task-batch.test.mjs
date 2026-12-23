@@ -34,6 +34,16 @@ test('预检核对原任务与申请绑定及当前允许动作，不可办理�
   assert.deepEqual(writes, [{ id: 'valid', input: { action: 'CLAIM', expectedVersion: 3, comment: '核对后领取' } }])
 })
 
+test('没有有效候选人的任务不能批量释放，其余任务照常办理', async () => {
+  const writes = []
+  const batch = new TaskBatch(async id => id === 'fixed' ? { ...task(id), assignee: 'manager', allowedActions: ['APPROVE', 'TRANSFER'] } : task(id),
+    async (id, input) => writes.push({ id, action: input.action }))
+  await batch.prepare('RELEASE', ['fixed', 'pool'].map(item))
+  assert.deepEqual(batch.rows.map(row => row.state), ['UNAVAILABLE', 'READY'])
+  await batch.execute('交还候选池')
+  assert.deepEqual(writes, [{ id: 'pool', action: 'RELEASE' }])
+})
+
 test('确认后固定名单与版本，独立冲突不撤销已成功项也不更新版本自动重试', async () => {
   const writes = [], selected = ['a', 'conflict', 'c'].map(item)
   const batch = new TaskBatch(async id => task(id), async (id, input) => {
