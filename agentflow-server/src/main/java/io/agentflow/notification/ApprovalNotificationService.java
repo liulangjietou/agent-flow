@@ -206,11 +206,12 @@ public class ApprovalNotificationService {
         return true;
     }
 
-    /** 催办提醒当时实际处理人，返回收到提醒的人数；申请人自己不重复收到。 */
+    /** 催办提醒当时实际处理人和有效代理，返回收到提醒的人数；申请人自己不重复收到。 */
     public int urged(Application application, String actor, String comment, Instant occurredAt) {
         var reminded = new java.util.HashSet<String>();
         String content = comment == null || comment.isBlank() ? "申请人提醒您尽快处理这项审批。" : "申请人留言：" + comment.strip();
-        for (var task : audience.pending(application.tenantId(), application.id())) {
+        var current = proxies.capture(application, audience.pending(application.tenantId(), application.id()));
+        for (var task : current) {
             String eventKey = "task-urged:" + task.taskId() + ":" + occurredAt.toEpochMilli();
             for (String recipient : task.recipients()) {
                 // 同一人同时承担多个节点时只提醒一次。
@@ -220,7 +221,9 @@ public class ApprovalNotificationService {
                         application.businessNo(), Kind.TASK_URGED, actor, task.taskId(), task.nodeName(), application.roundNo(), occurredAt, null, content));
             }
         }
-        return reminded.size();
+        var excluded = new java.util.HashSet<>(reminded);
+        excluded.add(actor);
+        return reminded.size() + proxies.urged(application, current, excluded, occurredAt);
     }
 
     /** 升级对象只收到协调提醒；不新增任务参与、抄送或表单授权事实。 */

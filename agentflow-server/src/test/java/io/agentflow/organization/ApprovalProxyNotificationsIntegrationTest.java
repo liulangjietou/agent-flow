@@ -352,6 +352,33 @@ class ApprovalProxyNotificationsIntegrationTest {
         assertThat(read("/notifications", substituteToken, 200).path("items")).hasSize(2);
     }
 
+    @Test void urgingRemindsTheCurrentProxyOnceWithoutTheCommentAndRevocationStopsItsExternalNotice() throws Exception {
+        enableEmail(); var task = submit(); var proxy = grant();
+        String application = (String) runtime.getVariable(task.getProcessInstanceId(), "applicationId");
+        var receipt = write("/applications/" + application + "/urge", applicantToken, Map.of("comment", "私密催办留言"), 200);
+        assertThat(receipt.path("recipients").asInt()).isEqualTo(2);
+        assertThat(read("/notifications", principalToken, 200).path("items").toString()).contains("私密催办留言");
+        var messages = read("/notifications", substituteToken, 200).path("items");
+        assertThat(messages.findValuesAsText("kind")).containsExactly("TASK_URGED");
+        assertThat(messages.toString()).doesNotContain("私密催办留言", "私密标题", "PRIVATE-", "私密节点", "private-value");
+        assertThat(sourceCount()).isEqualTo(1);
+        var delivery = lifecycleDelivery("TASK_URGED");
+        assertThat(notifications.deliveryAllowed(delivery, Instant.now())).isTrue();
+        proxies.revoke(admin, proxy.id(), 1, "原审批人返岗"); grant();
+        assertThat(deliveries.claim(delivery.id(), Instant.now())).isNull();
+        assertThat(deliveryStore.find(delivery.id()).orElseThrow().progress().status()).isEqualTo(Status.SUPPRESSED);
+        assertThat(version(task)).isEqualTo(2); assertThat(current(task).getAssignee()).isNull();
+    }
+
+    @Test void proxyUrgeIsNoLongerSentOutsideAfterTheTaskIsHandled() throws Exception {
+        enableEmail(); var task = submit(); grant();
+        String application = (String) runtime.getVariable(task.getProcessInstanceId(), "applicationId");
+        write("/applications/" + application + "/urge", applicantToken, Map.of(), 200);
+        var delivery = lifecycleDelivery("TASK_URGED");
+        write("/tasks/" + task.getId() + "/actions", principalToken, Map.of("action", "APPROVE", "expectedVersion", 2), 200);
+        assertThat(notifications.deliveryAllowed(delivery, Instant.now())).isFalse();
+    }
+
     @Test void lifecycleAppendFailureRollsBackRuntimeAndSameRequestRecoversOnlyOnce() throws Exception {
         enableEmail(); var task = submit(); grant();
         String application = (String) runtime.getVariable(task.getProcessInstanceId(), "applicationId");

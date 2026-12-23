@@ -536,7 +536,8 @@ class AdvanceRequestIntegrationTest {
             assertThat(check(checked).result().code()).isEqualTo("INVALID_RESPONSE");
             var view = ok(read(path(id) + "/prechecks/" + checked, "alice"), 200);
             assertThat(view.path("usable").asBoolean()).isFalse(); assertThat(view.has("preview")).isFalse();
-            assertThat(view.toString()).doesNotContain("private-invalid-account", "9876");
+            // 随机编号可能恰好含有相同数字，先去掉再核对账号尾号。
+            assertThat(view.toString().replaceAll("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "")).doesNotContain("private-invalid-account", "9876");
         }
         var forged = json.read(json.write(content("100")), new com.fasterxml.jackson.core.type.TypeReference<java.util.HashMap<String, Object>>() { });
         forged.put("accountReference", "client-account");

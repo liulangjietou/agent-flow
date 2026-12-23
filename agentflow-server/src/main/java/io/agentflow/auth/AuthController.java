@@ -14,9 +14,9 @@ import io.agentflow.common.ErrorCode;
 import io.agentflow.common.DomainException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.web.csrf.CsrfToken;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 
 /**
@@ -32,10 +32,12 @@ public class AuthController {
     private final boolean demoEnabled;
     private final ObjectProvider<ClientRegistrationRepository> clients;
     private final ObjectProvider<OidcSessionRefresher> refresher;
+    private final LocalIdentityService localIdentity;
 
-    /** 创建控制器。 */
+    /** 会话续期与本地身份都按实际启用的组件注入。 */
     public AuthController(AuthService authService, CurrentActor currentActor, OidcProperties oidc,
                           ObjectProvider<ClientRegistrationRepository> clients, ObjectProvider<OidcSessionRefresher> refresher,
+                          ObjectProvider<LocalIdentityService> localIdentity,
                           @Value("${agentflow.auth.demo-enabled:false}") boolean demoEnabled) {
         this.authService = authService;
         this.currentActor = currentActor;
@@ -43,6 +45,7 @@ public class AuthController {
         this.demoEnabled = demoEnabled;
         this.clients = clients;
         this.refresher = refresher;
+        this.localIdentity = localIdentity.getIfAvailable();
     }
 
     /** 前端按服务端实际配置展示登录入口；CSRF 令牌只供当前同源会话使用。 */
@@ -82,7 +85,9 @@ public class AuthController {
     /** 注销。 */
     @PostMapping("/logout")
     public void logout(@RequestHeader("Authorization") String authorization) {
-        authService.logout(token(authorization));
+        String rawToken = token(authorization);
+        authService.logout(rawToken);
+        if (localIdentity != null) localIdentity.revokeSession(rawToken);
     }
 
     private String token(String authorization) {

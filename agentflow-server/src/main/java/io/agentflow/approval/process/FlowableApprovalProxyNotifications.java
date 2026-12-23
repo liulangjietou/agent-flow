@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -345,6 +346,52 @@ public class FlowableApprovalProxyNotifications {
         }
     }
 
+    /** 催办同时提醒当前有效代理，每人一次；不带催办附言，并记录来源供外发前复核那份代理。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public int urged(
+            Application application,
+            List<TaskAudiencePort.Audience> current,
+            Set<String> excluded,
+            Instant occurredAt) {
+        long urgedAt = occurredAt.toEpochMilli();
+        var reminded = new HashSet<String>();
+        for (var task : current) {
+            for (var proxy : task.proxies()) {
+                if (excluded.contains(proxy.subject()) || !reminded.add(proxy.subject())) continue;
+                String eventKey = "task-proxy-urged:" + proxy.proxyId() + ":" + task.taskId() + ":" + urgedAt;
+                UUID id =
+                        UUID.nameUUIDFromBytes(
+                                (application.tenantId() + ":" + eventKey + ":" + proxy.subject())
+                                        .getBytes(StandardCharsets.UTF_8));
+                inbox.append(
+                        eventKey,
+                        new InboxMessage(
+                                id,
+                                application.tenantId(),
+                                proxy.subject(),
+                                application.id(),
+                                "代理审批催办提醒",
+                                "",
+                                InboxMessage.Kind.TASK_URGED,
+                                "system:approval-proxy",
+                                task.taskId(),
+                                null,
+                                application.roundNo(),
+                                occurredAt,
+                                null,
+                                "代理范围内有待办收到催办提醒，请登录核对当前资格和任务状态。"));
+                sqlMapper.lifecycle2(
+                        application.tenantId(),
+                        proxy.proxyId().toString(),
+                        task.taskId(),
+                        InboxMessage.Kind.TASK_URGED.name(),
+                        id.toString(),
+                        urgedAt);
+            }
+        }
+        return reminded.size();
+    }
+
     /** 外发领取和人工恢复只复核原消息的那份代理，新授权不能复活旧的待发提醒。 */
     public boolean deliveryAllowed(NotificationDelivery delivery, Instant now) {
         var sources =
@@ -359,8 +406,8 @@ public class FlowableApprovalProxyNotifications {
                                         row.getLong("event_version")));
         if (sources.isEmpty()) return true;
         var source = sources.get(0);
-        // 状态通知记录已发生事实，任务可能已删除；只保留原授权和双方当前资格，不重新授予任务权利。
-        if (source.eventVersion() > 0)
+        // 状态通知记录已发生事实，任务可能已删除；只保留原授权和双方当前资格，不重新授予任务权利。催办针对仍待处理的任务，继续按任务核对。
+        if (source.eventVersion() > 0 && source.kind() != InboxMessage.Kind.TASK_URGED)
             return originalGrantActive(
                     delivery.tenantId(), delivery.recipient(), source.proxyId(), now);
         var task =

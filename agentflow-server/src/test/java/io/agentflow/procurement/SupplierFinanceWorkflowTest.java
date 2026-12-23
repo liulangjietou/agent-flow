@@ -74,6 +74,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "agentflow.budget-adjustments.precheck-worker-enabled=false", "agentflow.budget-adjustments.review-worker-enabled=false", "agentflow.budget-adjustments.execution-worker-enabled=false"})
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 class SupplierFinanceWorkflowTest {
+    /** 同一应付的到期日不随测试跨过零点而变化。 */
+    private static final LocalDate PAYABLE_DUE_ON = LocalDate.now().plusDays(10);
     private static final HttpServer SERVER = server();
     private static final String ENDPOINT = "http://127.0.0.1:" + SERVER.getAddress().getPort() + "/finance";
     private static final AtomicReference<SupplierFinanceWorkflowTest> ACTIVE = new AtomicReference<>();
@@ -2071,7 +2073,7 @@ class SupplierFinanceWorkflowTest {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         return new ProcurementPayablePort.Payable(request, "synthetic-ap-v1", now, now.plusSeconds(300), "合成供应商",
                 new SupplierAccountSnapshot(request.legalEntityId(), request.supplierReference(), "private-supplier-account", "****3456", "a".repeat(64), "account-v1"),
-                "CONTRACT-1", "ORDER-1", "MATCH-1", "ACCRUAL-1", "BUDGET-RECOGNITION-1", LocalDate.now().plusDays(10), money("100"), money("30"),
+                "CONTRACT-1", "ORDER-1", "MATCH-1", "ACCRUAL-1", "BUDGET-RECOGNITION-1", PAYABLE_DUE_ON, money("100"), money("30"),
                 List.of(new ProcurementPayablePort.MatchedLine(1, 1, "ACCEPTANCE-1", new InvoiceKey(InvoiceKey.Type.DIGITAL, null, String.format("%020d", Integer.toUnsignedLong((request.legalEntityId() + request.payableReference()).hashCode()))), 1,
                         "b".repeat(64), "private-verification", "件", BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN, money("100"), money("100"), money("100"), money("10"))));
     }

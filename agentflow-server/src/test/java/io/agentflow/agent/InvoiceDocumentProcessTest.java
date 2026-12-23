@@ -45,17 +45,19 @@ class InvoiceDocumentProcessTest {
 
     @Test
     void oneRunningDocumentBlocksBothPdfAndOfdUntilItsResultIsConsumed() throws Exception {
-        var executor = Executors.newSingleThreadExecutor();
-        var future = executor.submit(() -> execute("wait", InvoiceDocumentProcessTest::read));
+        var executor = Executors.newFixedThreadPool(2);
+        var first = executor.submit(() -> execute("wait", InvoiceDocumentProcessTest::read));
+        var second = executor.submit(() -> execute("wait", InvoiceDocumentProcessTest::read));
         try {
-            Path ready = awaitReady();
+            var ready = awaitReady(2);
             assertBusy(() -> new InvoicePdfInspector(directory, Duration.ofSeconds(15)).pageCount(new byte[]{1}));
             assertBusy(() -> new InvoiceOfdInspector(directory, Duration.ofSeconds(30)).render(new byte[]{1}, null));
-            Files.writeString(ready.getParent().resolve("release"), "continue");
-            assertThat(future.get(10, TimeUnit.SECONDS).input()).containsExactly(1, 2, 3);
+            for (Path worker : ready) Files.writeString(worker.getParent().resolve("release"), "continue");
+            assertThat(first.get(10, TimeUnit.SECONDS).input()).containsExactly(1, 2, 3);
+            assertThat(second.get(10, TimeUnit.SECONDS).input()).containsExactly(1, 2, 3);
             assertThat(execute("success", InvoiceDocumentProcessTest::read).input()).containsExactly(1, 2, 3);
         } finally {
-            future.cancel(true); executor.shutdownNow(); assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+            first.cancel(true); second.cancel(true); executor.shutdownNow(); assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
         }
         try (var files = Files.list(directory)) { assertThat(files.toList()).isEmpty(); }
     }
@@ -70,7 +72,7 @@ class InvoiceDocumentProcessTest {
             finally { finished.countDown(); }
         });
         try {
-            long pid = Long.parseLong(Files.readString(awaitReady()));
+            long pid = Long.parseLong(Files.readString(awaitReady(1).get(0)));
             assertThat(ProcessHandle.of(pid).filter(ProcessHandle::isAlive)).isPresent();
             future.cancel(true);
             assertThat(finished.await(10, TimeUnit.SECONDS)).isTrue();
@@ -107,12 +109,13 @@ class InvoiceDocumentProcessTest {
         return new InvoiceDocumentProcess(directory, Duration.ofSeconds(20)).execute(PROGRAM, new byte[]{1, 2, 3}, List.of(mode), reader);
     }
 
-    private Path awaitReady() throws Exception {
+    private List<Path> awaitReady(int expected) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime() < deadline) {
             try (var files = Files.walk(directory)) {
-                var ready = files.filter(path -> path.getFileName().toString().equals("ready.pid")).findFirst();
-                if (ready.isPresent() && Files.size(ready.get()) > 0) return ready.get();
+                var ready = new ArrayList<Path>();
+                for (Path path : files.filter(path -> path.getFileName().toString().equals("ready.pid")).toList()) if (Files.size(path) > 0) ready.add(path);
+                if (ready.size() == expected) return ready;
             }
             Thread.sleep(10);
         }
