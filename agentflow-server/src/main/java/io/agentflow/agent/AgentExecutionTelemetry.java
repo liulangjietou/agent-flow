@@ -69,11 +69,12 @@ public class AgentExecutionTelemetry {
         finally {
             CURRENT.remove();
             Instant completed = Instant.now().truncatedTo(ChronoUnit.MILLIS);
-            var usage = observed.usage == null ? new OpenAiTextClient.Usage(OpenAiTextClient.UsageStatus.NOT_REPORTED, null, null, null) : observed.usage;
+            var usage = observed.usage == null ? OpenAiTextClient.Usage.unknown(OpenAiTextClient.UsageStatus.NOT_REPORTED) : observed.usage;
             var value = new AgentExecutionUsage(runId, kind, initial.subjectId(), initial.queuedAt(), initial.startedAt(), completed,
                     initial.queueMillis(), Math.max(0, Duration.between(initial.startedAt(), completed).toMillis()), outcome,
                     observed.providerId, observed.modelVersion,
-                    observed.promptVersion, usage.status().name(), usage.inputTokens(), usage.outputTokens(), usage.totalTokens());
+                    observed.promptVersion, usage.status().name(), usage.inputTokens(), usage.outputTokens(), usage.totalTokens(),
+                    usage.reasoningTokens(), usage.reasoningOutsideOutput());
             recordMetrics(kind, outcome, value.executionMillis(), usage);
             try { repository.finish(tenant, value); }
             catch (RuntimeException failure) {
@@ -110,6 +111,10 @@ public class AgentExecutionTelemetry {
             if (usage.outputTokens() != null && usage.outputTokens() > 0) {
                 Counter.builder("agentflow.agent.tokens").tag("kind", kindTag).tag("direction", "output").register(meters).increment(usage.outputTokens());
             }
+            // 已计入输出的推理不再单独计数，三个方向之和等于供应商总计。
+            if (usage.reasoningOutsideOutput() != null && usage.reasoningOutsideOutput() > 0) {
+                Counter.builder("agentflow.agent.tokens").tag("kind", kindTag).tag("direction", "reasoning").register(meters).increment(usage.reasoningOutsideOutput());
+            }
         }
     }
 
@@ -135,16 +140,19 @@ public class AgentExecutionTelemetry {
      */
     static OpenAiTextClient.Usage combine(OpenAiTextClient.Usage first, OpenAiTextClient.Usage second) {
         if (first.status() == OpenAiTextClient.UsageStatus.INVALID || second.status() == OpenAiTextClient.UsageStatus.INVALID) {
-            return new OpenAiTextClient.Usage(OpenAiTextClient.UsageStatus.INVALID, null, null, null);
+            return OpenAiTextClient.Usage.unknown(OpenAiTextClient.UsageStatus.INVALID);
         }
         if (first.status() == OpenAiTextClient.UsageStatus.NOT_REPORTED || second.status() == OpenAiTextClient.UsageStatus.NOT_REPORTED) {
-            return new OpenAiTextClient.Usage(OpenAiTextClient.UsageStatus.NOT_REPORTED, null, null, null);
+            return OpenAiTextClient.Usage.unknown(OpenAiTextClient.UsageStatus.NOT_REPORTED);
         }
         try {
             return new OpenAiTextClient.Usage(OpenAiTextClient.UsageStatus.REPORTED, Math.addExact(first.inputTokens(), second.inputTokens()),
-                    Math.addExact(first.outputTokens(), second.outputTokens()), Math.addExact(first.totalTokens(), second.totalTokens()));
+                    Math.addExact(first.outputTokens(), second.outputTokens()), Math.addExact(first.totalTokens(), second.totalTokens()),
+                    // 任一次缺少推理明细，推理总量即未知；未计入输出的部分由合计推出，始终可以累计。
+                    first.reasoningTokens() == null || second.reasoningTokens() == null ? null : Math.addExact(first.reasoningTokens(), second.reasoningTokens()),
+                    Math.addExact(first.reasoningOutsideOutput(), second.reasoningOutsideOutput()));
         } catch (ArithmeticException overflow) {
-            return new OpenAiTextClient.Usage(OpenAiTextClient.UsageStatus.INVALID, null, null, null);
+            return OpenAiTextClient.Usage.unknown(OpenAiTextClient.UsageStatus.INVALID);
         }
     }
 

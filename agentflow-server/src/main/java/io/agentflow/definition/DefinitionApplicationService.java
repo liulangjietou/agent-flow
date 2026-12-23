@@ -35,6 +35,7 @@ public class DefinitionApplicationService {
     private final ServiceTaskBindings serviceTasks;
     private final DefinitionValidator validator = new DefinitionValidator();
     private final BranchCoverageAnalyzer coverage = new BranchCoverageAnalyzer();
+    private final DefinitionHealthCheck health = new DefinitionHealthCheck();
     private final DefinitionSimulator simulator = new DefinitionSimulator();
     private final DefinitionDiffService differences = new DefinitionDiffService();
 
@@ -104,6 +105,15 @@ public class DefinitionApplicationService {
         var errors = new java.util.ArrayList<>(references.inspect(tenantId, graph, formSchema));
         errors.addAll(subprocesses.inspect(tenantId, graph, formSchema));
         return new Validation(errors, result.branchDiagnostics());
+    }
+
+    /**
+     * 把预检结果整理成可定位的说明，并补充提醒与边界样例；不参与放行判断，因此发布时不计算。
+     * tenantId 为空时只依据流程图和表单，不读取审批人名单。
+     */
+    public DefinitionHealthCheck.Report health(String tenantId, Graph graph, FormSchema formSchema, String processKey, Validation validation) {
+        if (!validator.validate(graph, formSchema, processKey).isEmpty()) return health.blocked(graph, formSchema, validation.errors());
+        return health.check(graph, formSchema, validation.errors(), validation.branchDiagnostics(), tenantId == null ? null : references.approvers(tenantId));
     }
 
     /**

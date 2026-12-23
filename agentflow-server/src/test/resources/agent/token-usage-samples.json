@@ -1,0 +1,306 @@
+{
+  "description": "Java、网页与离线评测共用的 Token 用量样例。responses 为同一次执行内各次调用的供应商原始 usage，amount 按 prices 计算。",
+  "prices": {
+    "input_per_million": "2",
+    "output_per_million": "4",
+    "reasoning_per_million": "4"
+  },
+  "samples": [
+    {
+      "name": "没有推理明细",
+      "responses": [
+        {
+          "prompt_tokens": 100,
+          "completion_tokens": 50,
+          "total_tokens": 150
+        }
+      ],
+      "expected": {
+        "usageStatus": "REPORTED",
+        "inputTokens": 100,
+        "outputTokens": 50,
+        "totalTokens": 150,
+        "reasoningTokens": null,
+        "reasoningOutsideOutput": 0
+      },
+      "amount": "0.0004",
+      "unpricedReason": null
+    },
+    {
+      "name": "推理已计入输出",
+      "responses": [
+        {
+          "prompt_tokens": 100,
+          "completion_tokens": 50,
+          "total_tokens": 150,
+          "completion_tokens_details": {
+            "reasoning_tokens": 30
+          }
+        }
+      ],
+      "expected": {
+        "usageStatus": "REPORTED",
+        "inputTokens": 100,
+        "outputTokens": 50,
+        "totalTokens": 150,
+        "reasoningTokens": 30,
+        "reasoningOutsideOutput": 0
+      },
+      "amount": "0.0004",
+      "unpricedReason": null
+    },
+    {
+      "name": "推理在输出之外单列",
+      "responses": [
+        {
+          "prompt_tokens": 100,
+          "completion_tokens": 50,
+          "total_tokens": 230,
+          "completion_tokens_details": {
+            "reasoning_tokens": 80
+          }
+        }
+      ],
+      "expected": {
+        "usageStatus": "REPORTED",
+        "inputTokens": 100,
+        "outputTokens": 50,
+        "totalTokens": 230,
+        "reasoningTokens": 80,
+        "reasoningOutsideOutput": 80
+      },
+      "amount": "0.00072",
+      "unpricedReason": null
+    },
+    {
+      "name": "已报告的零值",
+      "responses": [
+        {
+          "prompt_tokens": 0,
+          "completion_tokens": 0,
+          "total_tokens": 0,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        }
+      ],
+      "expected": {
+        "usageStatus": "REPORTED",
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "totalTokens": 0,
+        "reasoningTokens": 0,
+        "reasoningOutsideOutput": 0
+      },
+      "amount": "0",
+      "unpricedReason": null
+    },
+    {
+      "name": "供应商未报告",
+      "responses": [
+        null
+      ],
+      "expected": {
+        "usageStatus": "NOT_REPORTED",
+        "inputTokens": null,
+        "outputTokens": null,
+        "totalTokens": null,
+        "reasoningTokens": null,
+        "reasoningOutsideOutput": null
+      },
+      "amount": null,
+      "unpricedReason": "USAGE_NOT_REPORTED"
+    },
+    {
+      "name": "计数溢出",
+      "responses": [
+        {
+          "prompt_tokens": 9223372036854775807,
+          "completion_tokens": 1,
+          "total_tokens": 0
+        }
+      ],
+      "expected": {
+        "usageStatus": "INVALID",
+        "inputTokens": null,
+        "outputTokens": null,
+        "totalTokens": null,
+        "reasoningTokens": null,
+        "reasoningOutsideOutput": null
+      },
+      "amount": null,
+      "unpricedReason": "USAGE_INVALID"
+    },
+    {
+      "name": "合计无法解释",
+      "responses": [
+        {
+          "prompt_tokens": 100,
+          "completion_tokens": 50,
+          "total_tokens": 230
+        }
+      ],
+      "expected": {
+        "usageStatus": "INVALID",
+        "inputTokens": null,
+        "outputTokens": null,
+        "totalTokens": null,
+        "reasoningTokens": null,
+        "reasoningOutsideOutput": null
+      },
+      "amount": null,
+      "unpricedReason": "USAGE_INVALID"
+    },
+    {
+      "name": "合计小于各项之和",
+      "responses": [
+        {
+          "prompt_tokens": 100,
+          "completion_tokens": 50,
+          "total_tokens": 120,
+          "completion_tokens_details": {
+            "reasoning_tokens": 30
+          }
+        }
+      ],
+      "expected": {
+        "usageStatus": "INVALID",
+        "inputTokens": null,
+        "outputTokens": null,
+        "totalTokens": null,
+        "reasoningTokens": null,
+        "reasoningOutsideOutput": null
+      },
+      "amount": null,
+      "unpricedReason": "USAGE_INVALID"
+    },
+    {
+      "name": "推理明细大于输出但合计一致，明细不可信",
+      "responses": [
+        {
+          "prompt_tokens": 100,
+          "completion_tokens": 50,
+          "total_tokens": 150,
+          "completion_tokens_details": {
+            "reasoning_tokens": 80
+          }
+        }
+      ],
+      "expected": {
+        "usageStatus": "REPORTED",
+        "inputTokens": 100,
+        "outputTokens": 50,
+        "totalTokens": 150,
+        "reasoningTokens": null,
+        "reasoningOutsideOutput": 0
+      },
+      "amount": "0.0004",
+      "unpricedReason": null
+    },
+    {
+      "name": "修复重试：两次口径不同",
+      "responses": [
+        {
+          "prompt_tokens": 100,
+          "completion_tokens": 50,
+          "total_tokens": 230,
+          "completion_tokens_details": {
+            "reasoning_tokens": 80
+          }
+        },
+        {
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160,
+          "completion_tokens_details": {
+            "reasoning_tokens": 10
+          }
+        }
+      ],
+      "expected": {
+        "usageStatus": "REPORTED",
+        "inputTokens": 220,
+        "outputTokens": 90,
+        "totalTokens": 390,
+        "reasoningTokens": 90,
+        "reasoningOutsideOutput": 80
+      },
+      "amount": "0.00112",
+      "unpricedReason": null
+    },
+    {
+      "name": "修复重试：一次缺少推理明细",
+      "responses": [
+        {
+          "prompt_tokens": 100,
+          "completion_tokens": 50,
+          "total_tokens": 230,
+          "completion_tokens_details": {
+            "reasoning_tokens": 80
+          }
+        },
+        {
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160
+        }
+      ],
+      "expected": {
+        "usageStatus": "REPORTED",
+        "inputTokens": 220,
+        "outputTokens": 90,
+        "totalTokens": 390,
+        "reasoningTokens": null,
+        "reasoningOutsideOutput": 80
+      },
+      "amount": "0.00112",
+      "unpricedReason": null
+    },
+    {
+      "name": "修复重试：一次未报告用量",
+      "responses": [
+        {
+          "prompt_tokens": 100,
+          "completion_tokens": 50,
+          "total_tokens": 150
+        },
+        null
+      ],
+      "expected": {
+        "usageStatus": "NOT_REPORTED",
+        "inputTokens": null,
+        "outputTokens": null,
+        "totalTokens": null,
+        "reasoningTokens": null,
+        "reasoningOutsideOutput": null
+      },
+      "amount": null,
+      "unpricedReason": "USAGE_NOT_REPORTED"
+    },
+    {
+      "name": "修复重试：累计溢出",
+      "responses": [
+        {
+          "prompt_tokens": 9223372036854775807,
+          "completion_tokens": 0,
+          "total_tokens": 9223372036854775807
+        },
+        {
+          "prompt_tokens": 1,
+          "completion_tokens": 1,
+          "total_tokens": 2
+        }
+      ],
+      "expected": {
+        "usageStatus": "INVALID",
+        "inputTokens": null,
+        "outputTokens": null,
+        "totalTokens": null,
+        "reasoningTokens": null,
+        "reasoningOutsideOutput": null
+      },
+      "amount": null,
+      "unpricedReason": "USAGE_INVALID"
+    }
+  ]
+}

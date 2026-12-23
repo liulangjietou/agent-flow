@@ -2,6 +2,7 @@ package io.agentflow.approval.history;
 
 import io.agentflow.approval.history.mapper.AuditHistoryAdapterMapper;
 import io.agentflow.approval.model.SubmissionRound;
+import io.agentflow.approval.process.TaskFieldService;
 import io.agentflow.approval.service.TaskAuditPort.MembershipChange;
 import io.agentflow.common.JsonUtil;
 import io.agentflow.mybatis.SqlRow;
@@ -108,7 +109,7 @@ public class JdbcAuditHistoryAdapter implements AuditHistoryPort {
         return new HistoryEvent("audit:" + row.getString("event_id"), 0, row.getTimestamp("occurred_at").toInstant(),
                 taskEvent ? HistoryEvent.Source.TASK_AUDIT : HistoryEvent.Source.APPLICATION_AUDIT,
                 action == null ? "UNKNOWN" : action, row.getLong("aggregate_version"), roundNo,
-                string(payload, "actor"), string(payload, "targetUser"), string(payload, "comment"),
+                string(payload, "actor"), string(payload, "targetUser"), TaskFieldService.auditComment(action, string(payload, "comment")),
                 string(payload, "nodeId") != null ? string(payload, "nodeId") : task == null ? null : task.nodeId(),
                 string(payload, "nodeName") != null ? string(payload, "nodeName") : task == null ? null : task.nodeName(),
                 taskEvent ? "USER_TASK" : null, taskEvent ? aggregateId : null, processId, definitionVersion,

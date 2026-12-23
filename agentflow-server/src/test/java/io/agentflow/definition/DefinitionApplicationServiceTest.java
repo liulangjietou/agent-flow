@@ -26,7 +26,7 @@ class DefinitionApplicationServiceTest {
         when(directory.options("tenant-a")).thenReturn(List.of(new DefinitionAssigneeDirectory.Option("role:FINANCE", "FINANCE", 1)))
                 .thenReturn(List.of(new DefinitionAssigneeDirectory.Option("role:FINANCE", "FINANCE", 0)));
         var service = new DefinitionApplicationService(repository, deployment, mock(DefinitionPublicationRepository.class), directory,
-                new DefinitionReferenceInspector(directory, mock(io.agentflow.calendar.BusinessCalendarRepository.class),
+                new DefinitionReferenceInspector(directory, mock(io.agentflow.approval.service.TaskRecipientDirectory.class), mock(io.agentflow.calendar.BusinessCalendarRepository.class),
                         mock(io.agentflow.event.EventContractBindings.class), mock(io.agentflow.servicetask.ServiceTaskBindings.class)), mock(io.agentflow.event.EventContractBindings.class), mock(SubprocessDeploymentBindings.class), mock(io.agentflow.servicetask.ServiceTaskBindings.class));
         var draft = service.create("tenant-a", "directory-change", "目录变化", graph());
         org.assertj.core.api.Assertions.assertThat(service.validate("tenant-a", graph(), null)).isEmpty();
@@ -43,7 +43,7 @@ class DefinitionApplicationServiceTest {
         RecordingDeployment deployment = new RecordingDeployment();
         DefinitionAssigneeDirectory directory = tenant -> List.of(new DefinitionAssigneeDirectory.Option("role:FINANCE", "FINANCE", 1));
         DefinitionApplicationService service = new DefinitionApplicationService(repository, deployment, mock(DefinitionPublicationRepository.class),
-                directory, new DefinitionReferenceInspector(directory, mock(io.agentflow.calendar.BusinessCalendarRepository.class),
+                directory, new DefinitionReferenceInspector(directory, mock(io.agentflow.approval.service.TaskRecipientDirectory.class), mock(io.agentflow.calendar.BusinessCalendarRepository.class),
                         mock(io.agentflow.event.EventContractBindings.class), mock(io.agentflow.servicetask.ServiceTaskBindings.class)), mock(io.agentflow.event.EventContractBindings.class), mock(SubprocessDeploymentBindings.class), mock(io.agentflow.servicetask.ServiceTaskBindings.class));
         DefinitionDraft draft = service.create("tenant-a", "travel", "出差审批", graph());
 

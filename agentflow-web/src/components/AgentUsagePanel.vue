@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
-import { usageKinds, usageOutcomes, type AgentUsage } from '../expenseHandling'
+import { tokenUsageText, usageAdvice, usageKinds, usageOutcomes, type AgentUsageRows } from '../expenseHandling'
 const props = defineProps<{ scopeKey: string; subjectId?: string; refreshVersion?: number }>()
-const rows = ref<AgentUsage[]>([]), error = ref(''), loading = ref(false), opened = ref(false), loaded = ref(false)
+const rows = ref<AgentUsageRows>([]), error = ref(''), loading = ref(false), opened = ref(false), loaded = ref(false), failedOnly = ref(false)
+const shown = computed(() => failedOnly.value ? rows.value.filter(row => row.outcome in usageAdvice) : rows.value)
 let epoch = 0, controller: AbortController | null = null
 function stop() { epoch++; controller?.abort(); controller = null; loading.value = false }
 async function load() {
@@ -30,14 +31,17 @@ onUnmounted(stop)
     <p v-else-if="loading" class="usage-state" role="status">正在读取执行记录…</p>
     <p v-else-if="loaded && !rows.length" class="usage-state">当前没有可读取的执行记录。</p>
     <div v-else-if="loaded" class="usage-records">
-      <article v-for="row in rows" :key="row.kind + row.runId">
+      <label class="usage-filter"><input :checked="failedOnly" type="checkbox" @change="failedOnly = ($event.target as HTMLInputElement).checked" /> 只看失败</label>
+      <p v-if="!shown.length" class="usage-state" role="status">这些记录里没有失败的执行。</p>
+      <article v-for="row in shown" :key="row.kind + row.runId">
         <div class="record-heading"><strong>{{ usageKinds[row.kind] }}</strong><span class="usage-outcome" :class="{ running: row.outcome === 'IN_PROGRESS' }">{{ usageOutcomes[row.outcome] }}</span><time :datetime="row.startedAt">{{ new Date(row.startedAt).toLocaleString('zh-CN') }}</time></div>
         <dl class="usage-facts"><div><dt>模型版本</dt><dd>{{ row.modelVersion ?? '未返回' }}</dd></div><div><dt>排队耗时</dt><dd>{{ row.queueMillis }} ms</dd></div><div><dt>执行耗时</dt><dd>{{ row.executionMillis === null ? '未知' : `${row.executionMillis} ms` }}</dd></div></dl>
-        <p v-if="row.usageStatus === 'REPORTED'" class="token-receipt">输入 {{ row.inputTokens }} / 输出 {{ row.outputTokens }} / 总计 {{ row.totalTokens }} tokens</p>
-        <p v-else class="token-receipt">用量未知{{ row.usageStatus === 'INVALID' ? '：供应商用量未通过校验' : '：未取得可用回执' }}</p>
+        <p class="token-receipt">{{ tokenUsageText(row) }}</p>
+        <p v-if="usageAdvice[row.outcome]" class="running-note">{{ usageAdvice[row.outcome] }}</p>
         <p v-if="row.outcome === 'IN_PROGRESS'" class="running-note">尚未取得最终观测，可能仍在执行或记录中断。请查询原业务运行，不要据此重复发送。</p>
         <small>原运行 {{ row.runId }}</small>
       </article>
+      <p v-if="rows.skipped" class="usage-state" role="status">另有 {{ rows.skipped }} 条记录内容不完整，未显示。</p>
     </div>
   </details>
 </template>
@@ -60,6 +64,7 @@ onUnmounted(stop)
 .usage-facts dt { font-size: 12px; }
 .usage-facts dd { margin: 2px 0 0; color: var(--ink); }
 .token-receipt { display: inline-block; padding: 4px 10px; border: 1px solid var(--line); border-radius: 5px; margin: 0 0 8px; font-size: 12px; }
+.usage-filter { display: inline-flex; align-items: center; gap: 6px; }
 .running-note { margin: 0 0 8px; color: #805311; }
 .usage small { display: block; font-size: 12px; }
 </style>

@@ -1,4 +1,4 @@
-export interface WriteRequest { method: 'POST' | 'PUT'; path: string; body?: string; label: string }
+export interface WriteRequest { method: 'POST' | 'PUT' | 'PATCH'; path: string; body?: string; label: string }
 export interface PendingWrite { id: string; method: string; path: string; label: string; sending: boolean }
 export interface RequestFailure { status: number; code: string; message: string }
 interface Entry { id: string; scope: string; request: WriteRequest; key: string; inflight?: Promise<unknown> }

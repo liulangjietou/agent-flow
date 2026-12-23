@@ -118,9 +118,13 @@ class ServiceTaskPublicApiIntegrationTest {
     void oldRoundUnknownResultsRemainVisibleWithoutAdvancingOrMixingTheResubmittedRound() throws Exception {
         String id = application(publish(create(graph("service", "review"), schema(false, null))), payload());
         submit(id, 200);
+        String diagnosis = "/api/v1/operations/approval-diagnoses?applicationId=" + id;
+        assertThat(tree(send(get(diagnosis), "admin", null), 200).path("items").isEmpty()).isTrue();
+        assertThat(tree(send(get(diagnosis + "&kind=WAITING"), "admin", null), 200).at("/items/0/reason").asText()).isEqualTo("SERVICE_TASK");
         var original = operation(id); var operationId = original.input().command().id();
         var claimed = operations.claim("demo", operationId, Instant.now());
         operations.finish(claimed, new ServiceTaskGateway.Unavailable(ServiceTaskOperation.Failure.TIMEOUT), Instant.now());
+        assertThat(tree(send(get(diagnosis), "admin", null), 200).at("/items/0/reason").asText()).isEqualTo("SERVICE_UNKNOWN");
         tree(send(post("/api/v1/applications/" + id + "/withdraw"), "alice",
                 Map.of("expectedVersion", app(id).path("version").asLong(), "comment", "核对旧轮次结果")), 200);
         submit(id, 200);

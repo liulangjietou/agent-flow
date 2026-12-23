@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="io.agentflow.approval.operations.mapper.AuditRetentionMapper">
-    <select id="findExpiredBatch" resultType="io.agentflow.mybatis.SqlRow">
-        SELECT id, tenant_id, event_id, aggregate_type, aggregate_id, aggregate_version,
-               application_id, action, actor_id, payload_json, occurred_at
+    <sql id="expired">
         FROM audit_event
         WHERE occurred_at &lt; #{cutoff}
         <if test="tenantId != null">
@@ -14,8 +12,25 @@
               WHERE r.tenant_id = audit_event.tenant_id
                 AND (r.decision_audit_id = audit_event.event_id OR r.automatic_audit_id = audit_event.event_id)
           )
+          AND NOT EXISTS (
+              SELECT 1 FROM approval_application a
+              WHERE a.tenant_id = audit_event.tenant_id
+                AND a.id = audit_event.application_id
+                AND a.status = 'IN_APPROVAL'
+          )
+    </sql>
+
+    <select id="countExpired" resultType="int" timeout="10">
+        SELECT COUNT(*) FROM (SELECT id <include refid="expired"/> LIMIT #{limit}) expired
+    </select>
+
+    <select id="findExpiredBatch" resultType="io.agentflow.mybatis.SqlRow">
+        SELECT id, tenant_id, event_id, aggregate_type, aggregate_id, aggregate_version,
+               application_id, action, actor_id, payload_json, occurred_at
+        <include refid="expired"/>
         ORDER BY occurred_at ASC, id ASC
         LIMIT #{limit}
+        FOR UPDATE SKIP LOCKED
     </select>
 
     <insert id="insertArchive">

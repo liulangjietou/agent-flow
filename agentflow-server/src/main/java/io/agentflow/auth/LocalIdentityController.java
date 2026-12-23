@@ -1,6 +1,7 @@
 package io.agentflow.auth;
 
 import io.agentflow.api.idempotency.IdempotencyExecutor;
+import io.agentflow.common.Actor;
 import io.agentflow.common.CurrentActor;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -10,6 +11,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,6 +33,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/auth")
 public class LocalIdentityController {
+    private static final String BEARER_PREFIX = "Bearer ";
     private final LocalIdentityService service;
     private final CurrentActor currentActor;
     private final IdempotencyExecutor idempotency;
@@ -81,32 +84,49 @@ public class LocalIdentityController {
                 currentActor.actor(), id, request.newPassword(), request.expectedVersion()));
     }
 
+    /** 当前会话的本地账号与多因素认证状态，不含口令与密钥。 */
+    @GetMapping("/local/account")
+    public ResponseEntity<LocalIdentityService.OwnAccount> ownAccount(HttpServletRequest http) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.ownAccount(currentActor.actor(), bearer(http)));
+    }
+
+    private Actor localActor(HttpServletRequest http) {
+        Actor actor = currentActor.actor();
+        service.requireLocalSession(actor, bearer(http));
+        return actor;
+    }
+
+    private static String bearer(HttpServletRequest http) {
+        String value = http.getHeader(HttpHeaders.AUTHORIZATION);
+        return value != null && value.startsWith(BEARER_PREFIX) ? value.substring(BEARER_PREFIX.length()) : null;
+    }
+
     /** 当前用户修改自身口令。 */
     @PostMapping("/local/password")
-    public ResponseEntity<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
-        service.changeOwnPassword(currentActor.actor(), request.currentPassword(), request.newPassword());
+    public ResponseEntity<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request, HttpServletRequest http) {
+        service.changeOwnPassword(localActor(http), request.currentPassword(), request.newPassword());
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     /** 当前用户初始化 TOTP MFA 绑定密钥。 */
     @PostMapping("/local/mfa/enroll")
-    public ResponseEntity<LocalIdentityService.MfaEnrollment> enrollMfa() {
+    public ResponseEntity<LocalIdentityService.MfaEnrollment> enrollMfa(HttpServletRequest http) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(service.enrollMfa(currentActor.actor()));
+                .body(service.enrollMfa(localActor(http)));
     }
 
     /** 当前用户校验首个动态码并启用 MFA。 */
     @PostMapping("/local/mfa/enable")
-    public ResponseEntity<LocalIdentityService.UserView> enableMfa(@Valid @RequestBody EnableMfaRequest request) {
+    public ResponseEntity<LocalIdentityService.UserView> enableMfa(@Valid @RequestBody EnableMfaRequest request, HttpServletRequest http) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(service.enableMfa(currentActor.actor(), request.totpCode()));
+                .body(service.enableMfa(localActor(http), request.totpCode()));
     }
 
     /** 当前用户核对口令与动态码后关闭 MFA。 */
     @PostMapping("/local/mfa/disable")
-    public ResponseEntity<LocalIdentityService.UserView> disableMfa(@Valid @RequestBody DisableMfaRequest request) {
+    public ResponseEntity<LocalIdentityService.UserView> disableMfa(@Valid @RequestBody DisableMfaRequest request, HttpServletRequest http) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(service.disableMfa(currentActor.actor(), request.currentPassword(), request.totpCode()));
+                .body(service.disableMfa(localActor(http), request.currentPassword(), request.totpCode()));
     }
 
     /**

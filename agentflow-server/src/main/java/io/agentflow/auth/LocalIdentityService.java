@@ -95,12 +95,15 @@ public class LocalIdentityService {
         return mapper.listByTenant(admin.tenantId()).stream().map(this::toUserView).toList();
     }
 
-    /** 管理员调整本地账号启停与角色，禁用时同步吊销其全部活跃会话。 */
+    /** 管理员调整本地账号启停与角色，禁用或角色变化时同步吊销其全部活跃会话。 */
     @Transactional
     public UserView updateUser(Actor admin, UUID userId, boolean enabled, Set<String> roles, long expectedVersion) {
         admin.requireRole(SystemRole.ADMIN);
         Set<String> validRoles = validateRoles(roles);
         AccountRecord existing = requireUserById(admin.tenantId(), userId);
+        if (existing.username().equals(admin.userId()) && (!enabled || !validRoles.contains(SystemRole.ADMIN.name()))) {
+            throw new DomainException(ErrorCode.LOCAL_ACCOUNT_SELF_RESTRICTION, "Administrators cannot disable or demote their own account");
+        }
         Instant now = now();
         int updated = mapper.updateAccountStatus(
                 admin.tenantId(),
@@ -112,7 +115,8 @@ public class LocalIdentityService {
         if (updated != 1) {
             throw new DomainException(ErrorCode.CONCURRENCY_CONFLICT, "Local user version has changed");
         }
-        if (!enabled) {
+        // 会话保存的是登录时的角色，角色变化后必须重新登录才能取得新的权限。
+        if (!enabled || !validRoles.equals(existing.roles())) {
             mapper.revokeAllUserSessions(admin.tenantId(), existing.username(), Timestamp.from(now));
         }
         return toUserView(mapper.findById(admin.tenantId(), existing.id().toString()).get(0));
@@ -154,14 +158,7 @@ public class LocalIdentityService {
             throw new DomainException(ErrorCode.ACCOUNT_LOCKED, "Account is temporarily locked due to repeated login failures");
         }
         if (!LocalPasswordHasher.verify(password, account.passwordHash())) {
-            int nextAttempts = account.failedAttempts() + 1;
-            Timestamp lockedUntil = nextAttempts >= MAX_FAILED_ATTEMPTS
-                    ? Timestamp.from(now.plus(LOCK_DURATION)) : null;
-            mapper.updateLoginFailure(account.tenantId(), account.id().toString(), nextAttempts, lockedUntil, Timestamp.from(now));
-            if (lockedUntil != null) {
-                LOG.info("Local account locked after repeated failures, tenantId={}, userId={}", account.tenantId(), account.id());
-                throw new DomainException(ErrorCode.ACCOUNT_LOCKED, "Account is temporarily locked due to repeated login failures");
-            }
+            recordFailure(account, now);
             throw new DomainException(ErrorCode.UNAUTHENTICATED, "Invalid credentials");
         }
         if (account.mfaEnabled()) {
@@ -169,6 +166,8 @@ public class LocalIdentityService {
                 throw new DomainException(ErrorCode.MFA_CODE_REQUIRED, "MFA TOTP verification code is required");
             }
             if (!TotpAuthenticator.verify(account.mfaSecret(), totpCode.trim(), now)) {
+                // 口令已经正确，动态码同样计入失败次数，否则可以无限次猜测。
+                recordFailure(account, now);
                 throw new DomainException(ErrorCode.MFA_CODE_INVALID, "Invalid MFA TOTP verification code");
             }
         }
@@ -186,6 +185,36 @@ public class LocalIdentityService {
                 Timestamp.from(now.plus(sessionTtl)));
         Actor actor = new Actor(account.tenantId(), account.username(), account.roles());
         return new AuthService.LoginResult(rawToken, actor);
+    }
+
+    private void recordFailure(AccountRecord account, Instant now) {
+        int attempts = account.failedAttempts() + 1;
+        Timestamp lockedUntil = attempts >= MAX_FAILED_ATTEMPTS ? Timestamp.from(now.plus(LOCK_DURATION)) : null;
+        mapper.updateLoginFailure(account.tenantId(), account.id().toString(), attempts, lockedUntil, Timestamp.from(now));
+        if (lockedUntil == null) return;
+        LOG.info("Local account locked after repeated failures, tenantId={}, userId={}", account.tenantId(), account.id());
+        throw new DomainException(ErrorCode.ACCOUNT_LOCKED, "Account is temporarily locked due to repeated login failures");
+    }
+
+    /** 至少有一个在用账号时，登录页才提供本地账号入口。 */
+    @Transactional(readOnly = true)
+    public boolean available() { return !mapper.findAnyEnabled().isEmpty(); }
+
+    /** 本人账号的安全设置；演示或企业登录的主体即使同名也不是这个账号。 */
+    @Transactional(readOnly = true)
+    public OwnAccount ownAccount(Actor actor, String rawToken) {
+        if (!localSession(actor, rawToken)) return new OwnAccount(false, null);
+        return new OwnAccount(true, toUserView(mapper.findByUsername(actor.tenantId(), actor.userId()).get(0)));
+    }
+
+    /** 口令和多因素认证只能由通过该本地账号登录的会话修改。 */
+    @Transactional(readOnly = true)
+    public void requireLocalSession(Actor actor, String rawToken) {
+        if (!localSession(actor, rawToken)) throw new DomainException(ErrorCode.LOCAL_ACCOUNT_REQUIRED, "The current session does not belong to a local account");
+    }
+
+    private boolean localSession(Actor actor, String rawToken) {
+        return authenticateSession(rawToken).filter(owner -> owner.tenantId().equals(actor.tenantId()) && owner.userId().equals(actor.userId())).isPresent();
     }
 
     /** 校验持久化本地会话令牌，不匹配、过期或已撤销均返回空。 */
@@ -216,7 +245,7 @@ public class LocalIdentityService {
     public void changeOwnPassword(Actor actor, String currentPassword, String newPassword) {
         AccountRecord account = requireUserByUsername(actor.tenantId(), actor.userId());
         if (!LocalPasswordHasher.verify(currentPassword, account.passwordHash())) {
-            throw new DomainException(ErrorCode.UNAUTHENTICATED, "Current password is incorrect");
+            throw new DomainException(ErrorCode.CURRENT_PASSWORD_INCORRECT, "Current password is incorrect");
         }
         String nextHash = LocalPasswordHasher.hash(newPassword);
         Instant now = now();
@@ -232,6 +261,7 @@ public class LocalIdentityService {
     @Transactional
     public MfaEnrollment enrollMfa(Actor actor) {
         AccountRecord account = requireUserByUsername(actor.tenantId(), actor.userId());
+        if (account.mfaEnabled()) throw new DomainException(ErrorCode.MFA_ALREADY_ENABLED, "Disable MFA with the current password before enrolling again");
         String secret = TotpAuthenticator.generateSecret();
         Instant now = now();
         int updated = mapper.updateMfa(
@@ -267,7 +297,7 @@ public class LocalIdentityService {
     public UserView disableMfa(Actor actor, String currentPassword, String totpCode) {
         AccountRecord account = requireUserByUsername(actor.tenantId(), actor.userId());
         if (!LocalPasswordHasher.verify(currentPassword, account.passwordHash())) {
-            throw new DomainException(ErrorCode.UNAUTHENTICATED, "Current password is incorrect");
+            throw new DomainException(ErrorCode.CURRENT_PASSWORD_INCORRECT, "Current password is incorrect");
         }
         Instant now = now();
         if (account.mfaEnabled() && !TotpAuthenticator.verify(account.mfaSecret(), totpCode == null ? null : totpCode.trim(), now)) {
@@ -386,6 +416,12 @@ public class LocalIdentityService {
             UUID id, String tenantId, String username, String displayName,
             Set<String> roles, boolean enabled, boolean mfaEnabled, long version,
             Instant createdAt, Instant updatedAt) { }
+
+    /**
+     * local 为 false 表示当前会话不是本地账号登录，没有可修改的口令和多因素认证。
+     * @author owlzhangfq@gmail.com
+     */
+    public record OwnAccount(boolean local, UserView account) { }
 
     /**
      * MFA 绑定初始化响应（仅在 enroll 时刻返回一次）。

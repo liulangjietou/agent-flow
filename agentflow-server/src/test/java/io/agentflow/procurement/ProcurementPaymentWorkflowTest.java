@@ -105,6 +105,7 @@ class ProcurementPaymentWorkflowTest {
     @Autowired ProcurementPaymentCheckWorker worker;
     @Autowired JdbcProcurementPaymentCheckRepository checks;
     @Autowired JdbcProcurementPayableReservationRepository reservations;
+    @Autowired ProcurementArchiveAndVoucherService archives;
     @Autowired FinanceGatewayConfiguration configuration;
     @Autowired io.agentflow.expense.InvoiceRepository invoices;
     @Autowired io.agentflow.expense.ExpenseReportRepository expenses;
@@ -398,6 +399,65 @@ class ProcurementPaymentWorkflowTest {
         ok(act(id, "REJECT"), 200); assertThat(reservations.active("demo", id)).isEmpty();
     }
 
+    @Test void approvedRevocationReleasesTheOriginalHoldOnceAndKeepsTheApprovedRound() throws Exception {
+        UUID id = financeApproved(); var held = reservations.active("demo", id).orElseThrow(); var approved = current(id);
+        assertThat(revocable(id, "finance")).isTrue(); assertThat(revocable(id, "alice")).isFalse();
+        String key = UUID.randomUUID().toString(); var input = lifecycle(id);
+        var first = send(path(id) + "/revoke", "finance", key, input);
+        assertThat(ok(first, 200).path("status").asText()).isEqualTo("REVOKED"); assertThat(ok(first, 200).path("applicationVersion").asLong()).isEqualTo(((Number) input.get("applicationVersion")).longValue() + 1);
+        assertThat(revocable(id, "finance")).isFalse();
+        var replay = send(path(id) + "/revoke", "finance", key, input);
+        assertThat(replay.getContentAsString()).isEqualTo(first.getContentAsString()); assertThat(replay.getHeader("Idempotency-Replayed")).isEqualTo("true");
+
+        assertThat(app(id).status()).isEqualTo(ApplicationStatus.REVOKED); assertThat(reservations.active("demo", id)).isEmpty();
+        var history = reservations.history("demo", id); assertThat(history).hasSize(1);
+        assertThat(history.get(0).id()).isEqualTo(held.id()); assertThat(history.get(0).source()).isEqualTo(held.source());
+        assertThat(history.get(0).release().reason().name()).isEqualTo("REVOKED");
+        assertThat(history.get(0).release().releasedBy()).isEqualTo("finance"); assertThat(history.get(0).release().releasedAt()).isAfterOrEqualTo(held.heldAt());
+        assertThat(current(id).state()).isEqualTo(approved.state());
+        assertThat(jdbc.queryForObject("SELECT status FROM approval_submission_round WHERE application_id=? AND round_no=1", String.class, app(id).id().toString())).isEqualTo("APPROVED");
+        assertThat(auditCount(id, "REVOKE")).isEqualTo(1); assertThat(noticeCount(id, "APPLICATION_REVOKED")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM procurement_payable_reservation_revision WHERE reservation_id=?", Integer.class, held.id().toString())).isEqualTo(2);
+        assertThat(ok(read(path(id), "alice"), 200).path("editable").asBoolean()).isFalse();
+
+        // 同一原应付可以重新申请，发票首次登记仍指向原应付，不会误判为重复使用。
+        UUID next = create(); submit(next); assertThat(reservations.active("demo", next)).isPresent(); assertNoFinancialWrites(id);
+    }
+
+    private boolean revocable(UUID id, String user) throws Exception { return ok(read(path(id) + "/supplier-payment", user), 200).at("/actions/revoke").asBoolean(); }
+
+    @Test void revocationRejectsStaleVersionsAndPeopleWithoutFinanceAccess() throws Exception {
+        UUID id = financeApproved(); var held = reservations.active("demo", id).orElseThrow(); long version = app(id).version();
+        for (String field : List.of("applicationVersion", "requestVersion")) {
+            var stale = new java.util.HashMap<>(lifecycle(id)); stale.put(field, ((Number) stale.get(field)).longValue() - 1);
+            code(send(path(id) + "/revoke", "finance", stale), "CONCURRENCY_CONFLICT");
+        }
+        for (String user : List.of("alice", "manager")) code(send(path(id) + "/revoke", user, lifecycle(id)), "FORBIDDEN");
+        actors.set(new Actor("other", "finance", Set.of("FINANCE", "APPROVER")));
+        try {
+            assertThatThrownBy(() -> archives.revokeApproved(id, version, 3, "跨租户撤销"))
+                    .isInstanceOfSatisfying(io.agentflow.common.DomainException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
+        } finally { actors.clear(); }
+        UUID pending = create(new ProcurementPaymentContent(entity, "另一笔在审应付", "合成采购款", "supplier-1", "AP-OTHER-" + UUID.randomUUID(), money("70"))); submit(pending);
+        assertThat(send(path(pending) + "/revoke", "finance", lifecycle(pending)).getStatus()).isBetween(400, 499);
+        assertThat(app(pending).status()).isEqualTo(ApplicationStatus.IN_APPROVAL); assertThat(reservations.active("demo", pending)).isPresent();
+        assertThat(app(id).status()).isEqualTo(ApplicationStatus.APPROVED); assertThat(app(id).version()).isEqualTo(version);
+        assertThat(reservations.active("demo", id)).contains(held); assertThat(auditCount(id, "REVOKE")).isZero();
+    }
+
+    @Test void failedRevocationReleaseRestoresApprovalHoldAuditAndRetryKey() throws Exception {
+        UUID id = financeApproved(); var held = reservations.active("demo", id).orElseThrow(); long version = app(id).version();
+        String key = UUID.randomUUID().toString(); var input = lifecycle(id);
+        jdbc.execute("ALTER TABLE procurement_payable_reservation_revision ADD CONSTRAINT ck_procurement_revocation_fixture CHECK (reservation_id <> '" + held.id() + "' OR version <> 2)");
+        try {
+            assertThatThrownBy(() -> send(path(id) + "/revoke", "finance", key, input)).isInstanceOf(jakarta.servlet.ServletException.class).hasRootCauseInstanceOf(java.sql.SQLException.class);
+            assertThat(app(id).status()).isEqualTo(ApplicationStatus.APPROVED); assertThat(app(id).version()).isEqualTo(version);
+            assertThat(reservations.active("demo", id)).contains(held);
+            assertThat(auditCount(id, "REVOKE")).isZero(); assertThat(noticeCount(id, "APPLICATION_REVOKED")).isZero();
+        } finally { jdbc.execute("ALTER TABLE procurement_payable_reservation_revision DROP CONSTRAINT ck_procurement_revocation_fixture"); }
+        ok(send(path(id) + "/revoke", "finance", key, input), 200); assertThat(reservations.active("demo", id)).isEmpty();
+    }
+
     @Test void concurrentWorkersClaimOnlyOneReadAndTimeoutNeverReplaysAClaimedJob() throws Exception {
         UUID id = create(), checked = enqueue(id); var start = new CountDownLatch(1); var pool = Executors.newFixedThreadPool(2);
         try {
@@ -473,7 +533,16 @@ class ProcurementPaymentWorkflowTest {
         assertNoFinancialWrites(id);
     }
 
-    private UUID create() throws Exception { return id(ok(send("/api/v1/procurement-payments", "alice", createBody(published(false, false), content("70"))), 201)); }
+    private UUID create() throws Exception { return create(content("70")); }
+    private UUID create(ProcurementPaymentContent content) throws Exception { return id(ok(send("/api/v1/procurement-payments", "alice", createBody(published(false, false), content)), 201)); }
+    /** 主管批准后由财务最终批准，财务因此同时具备撤销所需的角色和详情读取资格。 */
+    private UUID financeApproved() throws Exception {
+        UUID id = id(ok(send("/api/v1/procurement-payments", "alice", createBody(published(false, false, person("finance", true)), content("70"))), 201)); submit(id);
+        ok(act(id, "APPROVE"), 200); ok(send(actionPath(id), "finance", decision(id, "APPROVE")), 200);
+        assertThat(app(id).status()).isEqualTo(ApplicationStatus.APPROVED); return id;
+    }
+    private int auditCount(UUID id, String action) { return jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE application_id=? AND action=?", Integer.class, app(id).id().toString(), action); }
+    private int noticeCount(UUID id, String kind) { return jdbc.queryForObject("SELECT COUNT(*) FROM notification_inbox WHERE application_id=? AND kind=?", Integer.class, app(id).id().toString(), kind); }
     private Map<String, Object> createBody(DefinitionDraft definition, ProcurementPaymentContent content) { return Map.of("businessNo", "PROCUREMENT-" + UUID.randomUUID(), "processKey", definition.key(), "definitionVersion", definition.version(), "content", content); }
     private ProcurementPaymentContent content(String amount) { return new ProcurementPaymentContent(entity, "合成设备采购款", "按原合同支付验收应付", "supplier-1", payableReference, money(amount)); }
     private Map<String, Object> revision(UUID id, ProcurementPaymentContent content) { return Map.of("applicationVersion", app(id).version(), "requestVersion", current(id).version(), "content", content); }
@@ -507,10 +576,11 @@ class ProcurementPaymentWorkflowTest {
         var found = jdbc.queryForList("SELECT id FROM organization_person WHERE tenant_id='demo' AND subject=?", String.class, subject);
         return found.isEmpty() ? organization.createPerson(admin, subject, subject, true, approver).id() : UUID.fromString(found.get(0));
     }
-    private DefinitionDraft published(boolean noHuman, boolean masked) {
+    private DefinitionDraft published(boolean noHuman, boolean masked) { return published(noHuman, masked, manager); }
+    private DefinitionDraft published(boolean noHuman, boolean masked, UUID finalReviewer) {
         var graph = noHuman ? new Graph(List.of(new Node("start", "开始", NodeType.START, Map.of()), new Node("end", "结束", NodeType.END, Map.of())), List.of(new Edge("a", "start", "end", "", false)))
                 : new Graph(List.of(new Node("start", "开始", NodeType.START, Map.of()), new Node("review", "采购主管", NodeType.USER_TASK, Map.of("assigneeRule", "role:ORG_PERSON_" + manager)),
-                new Node("finalReview", "财务复核", NodeType.USER_TASK, Map.of("assigneeRule", "role:ORG_PERSON_" + manager)), new Node("end", "结束", NodeType.END, Map.of())),
+                new Node("finalReview", "财务复核", NodeType.USER_TASK, Map.of("assigneeRule", "role:ORG_PERSON_" + finalReviewer)), new Node("end", "结束", NodeType.END, Map.of())),
                 List.of(new Edge("a", "start", "review", "", false), new Edge("b", "review", "finalReview", "", false), new Edge("c", "finalReview", "end", "", false)));
         var access = noHuman ? Map.<String, FieldVisibility>of() : Map.of("review", masked ? FieldVisibility.MASKED : FieldVisibility.READ_ONLY, "finalReview", FieldVisibility.READ_ONLY);
         var schema = new FormSchema(2, List.of(new FormSchema.Field(ProcurementPaymentFormContract.DETAILS, "采购应付明细", FormSchema.FieldType.TEXT, true, null,

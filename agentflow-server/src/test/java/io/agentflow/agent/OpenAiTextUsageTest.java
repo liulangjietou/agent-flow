@@ -22,6 +22,26 @@ class OpenAiTextUsageTest {
                 .isEqualTo(OpenAiTextClient.UsageStatus.REPORTED);
     }
 
+    /** 与网页、离线评测共用同一份样例，同一次执行内的多次调用逐次累计。 */
+    @Test void sharedSamplesHaveOneMeaningAcrossParsingAndRetries() throws Exception {
+        JsonNode document;
+        try (var input = getClass().getResourceAsStream("/agent/token-usage-samples.json")) { document = new ObjectMapper().readTree(input); }
+        assertThat(document.path("samples")).hasSizeGreaterThan(10);
+        for (var sample : document.path("samples")) {
+            OpenAiTextClient.Usage total = null;
+            for (var response : sample.path("responses")) {
+                var usage = OpenAiTextClient.usage(response);
+                total = total == null ? usage : AgentExecutionTelemetry.combine(total, usage);
+            }
+            var expected = sample.path("expected");
+            assertThat(total).as(sample.path("name").asText()).isEqualTo(new OpenAiTextClient.Usage(OpenAiTextClient.UsageStatus.valueOf(expected.path("usageStatus").asText()),
+                    count(expected, "inputTokens"), count(expected, "outputTokens"), count(expected, "totalTokens"),
+                    count(expected, "reasoningTokens"), count(expected, "reasoningOutsideOutput")));
+        }
+    }
+
+    private static Long count(JsonNode node, String key) { return node.path(key).isNull() ? null : node.path(key).longValue(); }
+
     @Test void missingUsageIsNotZero() {
         for (var node : java.util.List.of(json.read("null", JsonNode.class), json.read("{}", JsonNode.class).path("usage"))) {
             var usage = OpenAiTextClient.usage(node);

@@ -5,7 +5,7 @@ export type SupplierFinanceAction = 'REVIEW' | 'AUTHORIZE' | 'QUERY' | 'RETRY' |
 export interface SupplierReview { id: string; version: number; status: keyof typeof reviewLabels; requestedAt: string; checkedAt: string | null; validUntil: string | null; settled: Money | null; outstanding: Money | null; maskedAccount: string | null; issue: string | null }
 export interface SupplierAuthorization { id: string; authorizedBy: string; authorizedAt: string; expiresAt: string; maskedAccount: string; retiredAt: string | null; retirementBasis: 'NEVER_DISPATCHED' | 'CONFIRMED_REJECTED' | null }
 export interface SupplierHold { version: number; status: keyof typeof holdLabels; updatedAt: string; observedAt: string | null; failure: string | null }
-export interface SupplierFinanceView extends SupplierFinanceBinding { approvedAmount: Money | null; review: SupplierReview | null; authorization: SupplierAuthorization | null; hold: SupplierHold | null; actions: { review: boolean; authorize: boolean; query: boolean; retry: boolean; retire: boolean } }
+export interface SupplierFinanceView extends SupplierFinanceBinding { approvedAmount: Money | null; review: SupplierReview | null; authorization: SupplierAuthorization | null; hold: SupplierHold | null; actions: { revoke?: boolean; review: boolean; authorize: boolean; query: boolean; retry: boolean; retire: boolean } }
 export interface SupplierReviewInput { roundNo: number; applicationVersion: number; requestVersion: number; comment: string }
 export interface SupplierAuthorizeInput extends SupplierReviewInput { reviewId: string; reviewVersion: number }
 export interface SupplierHoldInput { action: 'QUERY' | 'RETRY' | 'RETIRE'; holdVersion: number; comment: string }

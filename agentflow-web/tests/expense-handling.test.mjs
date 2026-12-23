@@ -1,5 +1,6 @@
 import test, { afterEach } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { createRenderer, reactive, nextTick } from 'vue'
 
@@ -47,6 +48,19 @@ test('用量读取失败只显示错误，重试成功后才显示空态', async
     assert.doesNotMatch(panel.text(), /当前没有可读取的执行记录/)
     api.agentUsage = async () => []; await panel.state.load(); await nextTick()
     assert.doesNotMatch(panel.text(), /用量记录暂不可读/); assert.match(panel.text(), /当前没有可读取的执行记录/)
+  } finally { panel.app.unmount() }
+})
+
+test('本人记录可以只看失败，并说明原因和下一步', async () => {
+  api.agentUsage = async () => [usage(), { ...usage(), runId: uuid(5), outcome: 'MODEL_TIMEOUT' }]
+  const panel = mountUsage()
+  try {
+    panel.state.toggle({ target: { open: true } }); await settle(); await nextTick()
+    assert.match(panel.text(), /模型输出已通过格式检查/); assert.match(panel.text(), /模型在时限内没有返回/)
+    panel.state.failedOnly = true; await nextTick()
+    assert.doesNotMatch(panel.text(), /模型输出已通过格式检查/); assert.match(panel.text(), /模型超时/)
+    api.agentUsage = async () => [usage()]; await panel.state.load(); await nextTick()
+    assert.match(panel.text(), /这些记录里没有失败的执行/)
   } finally { panel.app.unmount() }
 })
 
@@ -126,4 +140,41 @@ test('ERP 查无原操作也必须有服务端重发资格，不允许模型建�
   assert.match(recovery.voucherRecovery(value).next, /不具备重发条件/)
   value.actions.resendOriginal = true; assert.match(recovery.voucherRecovery(value).next, /按原编号重发/)
   value.operation.status = 'UNKNOWN'; assert.doesNotMatch(recovery.voucherRecovery(value).next, /按原编号重发/)
+})
+
+const reported = (inputTokens, outputTokens, totalTokens, extra = {}) => ({ ...usage(), runId: uuid(5), usageStatus: 'REPORTED', inputTokens, outputTokens, totalTokens, ...extra })
+
+test('共享用量样例在网页中保持原总计，推理是否计入输出有明确说明', async () => {
+  const { samples } = JSON.parse(readFileSync(new URL('../../agentflow-server/src/test/resources/agent/token-usage-samples.json', import.meta.url), 'utf8'))
+  assert.ok(samples.length > 10)
+  for (const { name, expected } of samples) assert.deepEqual(model.readAgentUsage([{ ...usage(), ...expected }])[0], { ...usage(), ...expected }, name)
+  const describe = extra => model.tokenUsageText(model.readAgentUsage([extra])[0])
+  assert.equal(describe(reported(100, 50, 230, { reasoningTokens: 80, reasoningOutsideOutput: 80 })), '输入 100 / 输出 50 / 总计 230 tokens；推理 80，未计入输出')
+  assert.equal(describe(reported(100, 50, 150, { reasoningTokens: 30, reasoningOutsideOutput: 0 })), '输入 100 / 输出 50 / 总计 150 tokens；推理 30，已计入输出')
+  assert.equal(describe(reported(220, 90, 390, { reasoningTokens: 90, reasoningOutsideOutput: 80 })), '输入 220 / 输出 90 / 总计 390 tokens；推理 90，其中 80 未计入输出')
+  assert.equal(describe(reported(220, 90, 390, { reasoningTokens: null, reasoningOutsideOutput: 80 })), '输入 220 / 输出 90 / 总计 390 tokens；至少有 80 推理未计入输出，推理总量未知')
+  assert.equal(describe(reported(1, 2, 3)), '输入 1 / 输出 2 / 总计 3 tokens')
+  // 旧记录没有明细，只说明差额，不推断为推理量。
+  assert.equal(describe(reported(100, 50, 230)), '输入 100 / 输出 50 / 总计 230 tokens；总计比输入与输出之和多 80，原记录没有明细')
+})
+
+test('异常用量只影响本行，其余记录仍可读取，跨单记录仍整体拒绝', async () => {
+  const good = { ...usage(), usageStatus: 'REPORTED', inputTokens: 100, outputTokens: 50, totalTokens: 150 }
+  const mismatched = [reported(100, 50, 120), reported(100, 50, 230, { reasoningTokens: 30, reasoningOutsideOutput: 30 }), reported(100, 50, 150, { reasoningTokens: 60, reasoningOutsideOutput: 0 }),
+    reported(100, 50, 230, { reasoningTokens: 10, reasoningOutsideOutput: 80 }), reported(-1, 50, 49), reported(2 ** 53, 1, 2 ** 53 + 2)]
+  for (const row of mismatched) {
+    const rows = model.readAgentUsage([good, row])
+    assert.equal(rows[0].totalTokens, 150); assert.equal(rows[1].usageStatus, 'UNVERIFIED')
+    assert.deepEqual([rows[1].inputTokens, rows[1].outputTokens, rows[1].totalTokens], [null, null, null]); assert.equal(rows[1].runId, uuid(5))
+  }
+  const rows = model.readAgentUsage([good, { ...usage(), inputTokens: 0 }, { ...usage(), outcome: 'PAID' }, null])
+  assert.equal(rows.length, 1); assert.equal(rows.skipped, 3)
+  assert.throws(() => model.readAgentUsage([good, { ...usage(), subjectId: uuid(9) }], uuid(2)))
+  api.agentUsage = async () => model.readAgentUsage([good, mismatched[0], null], uuid(2))
+  const panel = mountUsage()
+  try {
+    panel.state.toggle({ target: { open: true } }); await settle(); await nextTick()
+    assert.match(panel.text(), /总计 150 tokens/); assert.match(panel.text(), /各项数字对不上/); assert.match(panel.text(), /另有 1 条记录/)
+    assert.doesNotMatch(panel.text(), /用量记录暂不可读/)
+  } finally { panel.app.unmount() }
 })

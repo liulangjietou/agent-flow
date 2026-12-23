@@ -23,6 +23,10 @@
         ORDER BY username ASC
     </select>
 
+    <select id="findAnyEnabled" resultType="String" timeout="3">
+        SELECT id FROM local_user_account WHERE enabled=TRUE LIMIT 1
+    </select>
+
     <insert id="insertUser">
         INSERT INTO local_user_account
         (id, tenant_id, username, display_name, password_hash, roles_json, enabled,

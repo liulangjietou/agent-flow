@@ -98,6 +98,8 @@ class AssistExecutionIntegrationTest {
     @Autowired JsonUtil json;
     @Autowired TaskService tasks;
     @Autowired AssistWorker worker;
+    @Autowired AssistModelPort model;
+    @Autowired AgentExecutionTelemetry telemetry;
     @Autowired AssistExecutionService execution;
     @Autowired AssistRunRepository runs;
     @Autowired JdbcAssistJobRepository jobs;
@@ -223,6 +225,64 @@ class AssistExecutionIntegrationTest {
     }
 
     @Test
+    void previewConsentAndDeliveryShareThePurposeDestination() throws Exception {
+        try (var targets = new SeparateModelTargets(configuration, AssistConfiguration.PROMPT_VERSION)) {
+            String app = application(), task = task(app); int before = REQUESTS.get();
+            var input = read(get(path(app) + "/input").param("taskId", task), "manager", 200);
+            assertThat(input.path("destination").asText()).isEqualTo(targets.purposeDestination());
+            assertThat(input.path("providerId").asText()).isEqualTo(SeparateModelTargets.PURPOSE_PROVIDER);
+            assertThat(input.path("targetDigest").asText()).isEqualTo(configuration.targetDigest(AssistConfiguration.PROMPT_VERSION));
+            var run = write(post(path(app)), "manager", Map.of("taskId", task, "expectedVersion", 2,
+                    "targetDigest", input.path("targetDigest").asText(), "sourceIds", List.of("form:reason")), 202);
+            worker.poll();
+            assertThat(REQUESTS.get()).isEqualTo(before + 1);
+            assertThat(targets.globalRequests()).isZero();
+            var detail = read(get(path(app) + "/" + run.path("id").asText()), "manager", 200);
+            assertThat(detail.path("status").asText()).isEqualTo("COMPLETED");
+            assertThat(detail.at("/suggestion/providerId").asText()).isEqualTo(SeparateModelTargets.PURPOSE_PROVIDER);
+        }
+    }
+
+    @Test
+    void purposeTimeoutBoundsTheLeaseSoValidResultsSurviveAndLateOnesDoNot() throws Exception {
+        try (var targets = new SeparateModelTargets(configuration, AssistConfiguration.PROMPT_VERSION)) {
+            String app = application(); UUID id = UUID.fromString(queue(app, task(app)).path("id").asText());
+            String late = application(); UUID lateId = UUID.fromString(queue(late, task(late)).path("id").asText());
+            var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS).plusMillis(1);
+            var job = execution.claim("demo", id, now);
+            assertThat(jobs.find("demo", id).orElseThrow().leaseUntil()).isEqualTo(now.plusSeconds(150));
+            // 用途允许 120 秒：第 119 秒返回的结果有效，不能按全局 1 秒超时丢弃。
+            execution.finish(job, suggestion(job), null, now.plusSeconds(119));
+            assertThat(runs.find("demo", id).orElseThrow().status()).isEqualTo(AssistRun.Status.COMPLETED);
+
+            var lateJob = execution.claim("demo", lateId, now);
+            assertThat(execution.claim("demo", lateId, now.plusSeconds(150))).isNull();
+            execution.finish(lateJob, suggestion(lateJob), null, now.plusSeconds(151));
+            var settled = runs.find("demo", lateId).orElseThrow();
+            assertThat(settled.status()).isEqualTo(AssistRun.Status.FAILED);
+            assertThat(settled.failure()).isEqualTo(AssistRun.Failure.MODEL_TIMEOUT);
+            assertThat(targets.globalRequests()).isZero();
+        }
+    }
+
+    @Test
+    void destinationChangedBetweenClaimAndSendingNeverReceivesConfirmedContent() throws Exception {
+        try (var targets = new SeparateModelTargets(configuration, AssistConfiguration.PROMPT_VERSION)) {
+            String app = application(); UUID id = UUID.fromString(queue(app, task(app)).path("id").asText()); int before = REQUESTS.get();
+            var redirecting = org.mockito.Mockito.mock(AssistExecutionService.class, org.mockito.AdditionalAnswers.delegatesTo(execution));
+            org.mockito.Mockito.doAnswer(call -> {
+                var job = execution.claim(call.getArgument(0), call.getArgument(1), call.getArgument(2));
+                configuration.getPurposes().values().forEach(purpose -> purpose.setEndpoint(targets.globalEndpoint()));
+                return job;
+            }).when(redirecting).claim(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+            new AssistWorker(jobs, redirecting, model, telemetry).poll();
+            assertThat(targets.globalRequests()).isZero();
+            assertThat(REQUESTS.get()).isEqualTo(before);
+            assertThat(runs.find("demo", id).orElseThrow().failure()).isEqualTo(AssistRun.Failure.MODEL_UNAVAILABLE);
+        }
+    }
+
+    @Test
     void historicalQueuedRunWithoutSendAuthorizationDoesNotBlockNewExplicitRun() throws Exception {
         String app = application();
         var historical = AssistRun.queue(UUID.randomUUID(), "demo", "alice", Instant.now(),
@@ -323,6 +383,10 @@ class AssistExecutionIntegrationTest {
         }
     }
 
+    private static AssistSuggestion suggestion(JdbcAssistJobRepository.Job job) {
+        return new AssistSuggestion("fixture", "fixture-model", AssistConfiguration.PROMPT_VERSION,
+                List.of(new AssistSuggestion.Claim("合成结果", List.of(job.sources().get(0).reference()))), java.math.BigDecimal.ONE);
+    }
     private String task(String app) { return tasks.createTaskQuery().processVariableValueEquals("applicationId", app).singleResult().getId(); }
     private JsonNode queue(String app, String task) throws Exception {
         return write(post(path(app)), "manager", Map.of("taskId", task, "expectedVersion", 2, "targetDigest", configuration.targetDigest(), "sourceIds", List.of("form:reason")), 202);

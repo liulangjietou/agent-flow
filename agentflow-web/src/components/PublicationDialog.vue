@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import BranchDiagnostics from './BranchDiagnostics.vue'
+import DefinitionHealth from './DefinitionHealth.vue'
+import { healthFindings } from '../definitionHealth'
 import type { Graph, ValidationResult } from '../api'
 import type { FormSchema } from '../formSchema'
 import { nextTick, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue'
@@ -50,7 +51,7 @@ onUnmounted(async () => {
         <p v-if="checking" role="status" class="publication-description">正在检查最新设计…</p>
         <p v-else-if="validationError" role="alert" class="publication-error">{{ validationError }} 请返回设计器重试检查。</p>
         <p v-else-if="validation?.errors.length" role="alert" class="publication-error">有 {{ validation.errors.length }} 项阻断问题，请返回编辑并修复校验结果。</p>
-        <BranchDiagnostics :items="validation?.branchDiagnostics ?? []" :graph="graph" :form-schema="formSchema" />
+        <DefinitionHealth :findings="healthFindings(validation)" :graph="graph" :form-schema="formSchema" />
         <form @submit.prevent="emit('submit')">
           <label for="publication-note">变更说明 <span>必填</span></label>
           <textarea id="publication-note" ref="noteInput" :value="note" :disabled="busy || blocked" maxlength="2000" required rows="5" placeholder="说明此次发布的目的、审批规则或表单变化，便于后续核对。" @input="emit('update:note', ($event.target as HTMLTextAreaElement).value)" />

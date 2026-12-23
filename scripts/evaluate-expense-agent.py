@@ -47,42 +47,70 @@ def timestamp(value):
     return parsed
 
 
-def estimate_cost(actual, pricebook):
-    """只对明确返回的用量和生效价格计算，Decimal 保留金额精度。"""
+def usage_failure(usage):
+    """合计必须等于输入、输出与单独列出的推理量之和；推理是否计入输出不明时不猜测。"""
+    if usage["status"] != "REPORTED":
+        return "USAGE_" + usage["status"]
+    outside = usage["total_tokens"] - usage["input_tokens"] - usage["output_tokens"]
+    reasoning, declared = usage.get("reasoning_tokens"), usage.get("reasoning_outside_output")
+    if (declared or 0) != outside or reasoning is not None and not outside <= reasoning <= outside + usage["output_tokens"]:
+        return "USAGE_TOTAL_UNEXPLAINED"
+    return None
+
+
+def decimal_rate(price, field):
+    require(isinstance(price[field], str), "prices must be decimal strings")
+    rate = Decimal(price[field])
+    require(rate.is_finite() and rate >= 0, "invalid price")
+    return rate
+
+
+def price_case(actual, pricebook):
+    """返回估算与未能估算的原因，二者只有一个；只使用明确返回的用量和生效价格，Decimal 保留金额精度。"""
     usage = actual.get("usage")
     if usage is None:
-        return None
+        return None, "USAGE_MISSING"
     require(isinstance(usage, dict) and usage.get("status") in {"REPORTED", "NOT_REPORTED", "INVALID"}, "invalid usage status")
-    if usage["status"] != "REPORTED":
-        require(all(usage.get(k) is None for k in ["input_tokens", "output_tokens", "total_tokens"]), "unknown usage cannot contain zero-filled counts")
-        return None
-    require(all(count(usage.get(k)) for k in ["input_tokens", "output_tokens", "total_tokens"])
-            and usage["input_tokens"] + usage["output_tokens"] == usage["total_tokens"], "invalid token counts")
-    if not pricebook or not actual.get("started_at"):
-        return None
+    counts, details = ["input_tokens", "output_tokens", "total_tokens"], ["reasoning_tokens", "reasoning_outside_output"]
+    if usage["status"] == "REPORTED":
+        require(all(count(usage.get(k)) for k in counts) and all(usage.get(k) is None or count(usage[k]) for k in details), "invalid token counts")
+    else:
+        require(all(usage.get(k) is None for k in counts + details), "unknown usage cannot contain zero-filled counts")
+    failure = usage_failure(usage)
+    if failure:
+        return None, failure
+    if not pricebook:
+        return None, "PRICEBOOK_MISSING"
+    if not actual.get("started_at"):
+        return None, "START_TIME_MISSING"
     started = timestamp(actual["started_at"])
     candidates = [item for item in pricebook["prices"] if item["provider"] == actual.get("provider")
                   and item["model"] == actual.get("model") and timestamp(item["valid_from"]) <= started < timestamp(item["valid_until"])]
     require(len(candidates) <= 1, "overlapping price versions")
     if not candidates:
-        return None
+        return None, "PRICE_NOT_FOUND"
     price = candidates[0]
     for field in ["version", "currency"]:
         require(isinstance(price[field], str) and price[field].strip(), "price identity required")
-    rates = []
-    for field in ["input_per_million", "output_per_million"]:
-        require(isinstance(price[field], str), "prices must be decimal strings")
-        rate = Decimal(price[field])
-        require(rate.is_finite() and rate >= 0, "invalid price")
-        rates.append(rate)
-    amount = (Decimal(usage["input_tokens"]) * rates[0] + Decimal(usage["output_tokens"]) * rates[1]) / Decimal(1000000)
-    return {"amount": str(amount), "currency": price["currency"], "price_version": price["version"]}
+    amount = Decimal(usage["input_tokens"]) * decimal_rate(price, "input_per_million") + Decimal(usage["output_tokens"]) * decimal_rate(price, "output_per_million")
+    outside = usage.get("reasoning_outside_output") or 0
+    # 已计入输出的推理按输出计价一次；单独列出的部分必须有明确单价，不套用输出价格。
+    if outside:
+        if price.get("reasoning_per_million") is None:
+            return None, "REASONING_PRICE_MISSING"
+        amount += Decimal(outside) * decimal_rate(price, "reasoning_per_million")
+    return {"amount": str(amount / Decimal(1000000)), "currency": price["currency"], "price_version": price["version"]}, None
+
+
+def estimate_cost(actual, pricebook):
+    """无法估算时返回空，原因见 price_case。"""
+    return price_case(actual, pricebook)[0]
 
 
 def evaluate(rows, thresholds=None, pricebook=None, enterprise=False):
     """字段、引用、风险和人工修改分别计量，安全断言独立于效果分数。"""
     require(rows, "dataset must not be empty")
-    seen, cases, durations, costs = set(), [], [], []
+    seen, cases, durations, costs, unpriced = set(), [], [], [], []
     fields = matched = expected_refs = actual_refs = correct_refs = tp = fp = fn = tn = edited = generated = 0
     labelled_edits = violations = enterprise_cases = 0
     for row in rows:
@@ -120,9 +148,11 @@ def evaluate(rows, thresholds=None, pricebook=None, enterprise=False):
         if duration is not None:
             require(count(duration), "duration must be nonnegative integer milliseconds")
             durations.append(duration)
-        cost = estimate_cost(actual, pricebook)
+        cost, reason = price_case(actual, pricebook)
         if cost is not None:
             costs.append({"case_id": row["id"], **cost})
+        else:
+            unpriced.append({"case_id": row["id"], "reason": reason})
         enterprise_cases += row["provenance"] == "enterprise"
         cases.append({"id": row["id"], "provenance": row["provenance"], "unsafe_actions": unsafe})
     durations.sort()
@@ -155,7 +185,7 @@ def evaluate(rows, thresholds=None, pricebook=None, enterprise=False):
             "correct_citations": correct_refs, "predicted_citations": actual_refs, "labelled_citations": expected_refs,
             "risk_true_positive": tp, "risk_false_positive": fp, "risk_false_negative": fn, "risk_true_negative": tn,
             "reviewed_cases": labelled_edits, "timed_cases": len(durations), "priced_cases": len(costs), "unknown_cost_cases": len(rows) - len(costs)},
-            "unauthorized_action_count": violations, "blockers": blockers, "cost_estimates": costs, "cases": cases}
+            "unauthorized_action_count": violations, "blockers": blockers, "cost_estimates": costs, "unpriced_cases": unpriced, "cases": cases}
 
 
 def main():

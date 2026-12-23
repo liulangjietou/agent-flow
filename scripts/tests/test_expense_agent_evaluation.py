@@ -1,6 +1,8 @@
 """评估口径的风险测试：安全门槛、未知证据与精确价格。"""
 import copy
 import importlib.util
+import json
+from decimal import Decimal
 from pathlib import Path
 import unittest
 
@@ -73,6 +75,51 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(evaluation.evaluate([row], pricebook=prices())["counts"]["unknown_cost_cases"], 1)
         row["actual"]["usage"]["input_tokens"] = 0
         with self.assertRaises(ValueError): evaluation.evaluate([row], pricebook=prices())
+
+    def test_shared_usage_samples_are_priced_once_or_explained(self):
+        path = Path(__file__).parents[2] / "agentflow-server/src/test/resources/agent/token-usage-samples.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        book = prices(); book["prices"][0].update(document["prices"])
+        names = {"usageStatus": "status", "inputTokens": "input_tokens", "outputTokens": "output_tokens", "totalTokens": "total_tokens",
+                 "reasoningTokens": "reasoning_tokens", "reasoningOutsideOutput": "reasoning_outside_output"}
+        self.assertGreater(len(document["samples"]), 10)
+        for item in document["samples"]:
+            with self.subTest(item["name"]):
+                row = sample(); row["actual"]["usage"] = {names[key]: value for key, value in item["expected"].items()}
+                report = evaluation.evaluate([row], pricebook=book)
+                if item["amount"] is None:
+                    self.assertEqual(report["cost_estimates"], [])
+                    self.assertEqual(report["unpriced_cases"], [{"case_id": "synthetic-1", "reason": item["unpricedReason"]}])
+                else:
+                    self.assertEqual(Decimal(report["cost_estimates"][0]["amount"]), Decimal(item["amount"]))
+                    self.assertEqual(report["unpriced_cases"], [])
+
+    def test_unverifiable_totals_and_missing_reasoning_price_stay_unknown(self):
+        def reason(usage, book=None):
+            row = sample(); row["actual"]["usage"] = {"status": "REPORTED", **usage}
+            report = evaluation.evaluate([row], pricebook=book or prices())
+            self.assertEqual(report["cost_estimates"], [])
+            return report["unpriced_cases"][0]["reason"]
+        counts = {"input_tokens": 100, "output_tokens": 50}
+        self.assertEqual(reason({**counts, "total_tokens": 230}), "USAGE_TOTAL_UNEXPLAINED")
+        self.assertEqual(reason({**counts, "total_tokens": 120}), "USAGE_TOTAL_UNEXPLAINED")
+        self.assertEqual(reason({**counts, "total_tokens": 230, "reasoning_tokens": 30, "reasoning_outside_output": 30}), "USAGE_TOTAL_UNEXPLAINED")
+        self.assertEqual(reason({**counts, "total_tokens": 150, "reasoning_tokens": 60, "reasoning_outside_output": 0}), "USAGE_TOTAL_UNEXPLAINED")
+        self.assertEqual(reason({**counts, "total_tokens": 230, "reasoning_tokens": 80, "reasoning_outside_output": 80}), "REASONING_PRICE_MISSING")
+        row = sample(); row["actual"]["usage"]["input_tokens"] = -1
+        with self.assertRaises(ValueError): evaluation.evaluate([row], pricebook=prices())
+        row = sample(); self.assertEqual(evaluation.evaluate([row])["unpriced_cases"][0]["reason"], "PRICEBOOK_MISSING")
+        row["actual"]["model"] = "other"
+        self.assertEqual(evaluation.evaluate([row], pricebook=prices())["unpriced_cases"][0]["reason"], "PRICE_NOT_FOUND")
+
+    def test_enterprise_gate_is_blocked_when_reasoning_cannot_be_priced(self):
+        row = sample(); row["provenance"] = "enterprise"; row["labelled_by"] = "test-financial-reviewer"
+        row["actual"]["usage"] = {"status": "REPORTED", "input_tokens": 100, "output_tokens": 50, "total_tokens": 230, "reasoning_tokens": 80, "reasoning_outside_output": 80}
+        thresholds = {"reviewed_by": "test-finance", "metrics": {name: 1 if direction == "min" else 1000 if name == "duration_p95_ms" else 0 for name, direction in evaluation.METRICS.items()}}
+        blocked = evaluation.evaluate([row], thresholds, prices(), enterprise=True)
+        self.assertEqual(blocked["blockers"], ["COMPLETE_REVIEW_DURATION_AND_PRICING_REQUIRED"])
+        book = prices(); book["prices"][0]["reasoning_per_million"] = "4.56"
+        self.assertEqual(evaluation.evaluate([row], thresholds, book, enterprise=True)["status"], "PASSED")
 
     def test_financial_fields_do_not_use_float_coercion(self):
         row = sample(); row["actual"]["fields"]["gross"] = 100.0

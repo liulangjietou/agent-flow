@@ -127,6 +127,16 @@ class ExpenseProjectApprovalIntegrationTest {
         assertThat(view.path("projectOwners")).isEqualTo(json.read(json.write(checked.result().evidence().projectOwners()), JsonNode.class));
     }
 
+    @Test void diagnosisReportsAnOverdueProjectOwnerWithoutOfferingToReplaceTheFixedMember() throws Exception {
+        var report = draft(definition(true), true); submit(report); approve(report, "business", "manager");
+        var task = assigned(report, "bob"); tasks.setDueDate(task.getId(), java.util.Date.from(Instant.now().minusSeconds(60)));
+        var items = request("/api/v1/operations/approval-diagnoses?applicationId=" + report.applicationId(), "admin", 200).path("items");
+        assertThat(items).hasSize(1);
+        assertThat(items.get(0).path("reason").asText()).isEqualTo("TASK_OVERDUE");
+        assertThat(items.get(0).path("assignee").asText()).isEqualTo("bob");
+        assertThat(items.get(0).path("actions")).isEmpty();
+    }
+
     @Test void oldDefinitionCannotSilentlyStartNewProjectExpensesWithoutTheDedicatedReview() throws Exception {
         var report = draft(definition(false), true); var checked = check(report);
         var response = raw(path(report) + "/submit", "alice", submitInput(report, checked.input().id()));

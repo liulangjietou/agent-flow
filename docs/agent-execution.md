@@ -39,9 +39,20 @@
 
 ## 部署与运行
 
-默认 `agentflow.assist.enabled=false`。普通 Java 部署通过 `AGENTFLOW_ASSIST_ENABLED`、`AGENTFLOW_ASSIST_ENDPOINT`、`AGENTFLOW_ASSIST_PROVIDER`、`AGENTFLOW_ASSIST_MODEL`、`AGENTFLOW_ASSIST_API_KEY` 和 `AGENTFLOW_ASSIST_TIMEOUT_SECONDS` 配置；超时 1–120 秒，默认 45 秒。`agentflow.assist.max-completion-tokens`（默认 4096，1–32768）限制单次输出；`agentflow.assist.purposes.<用途>.model` 与 `.max-completion-tokens` 可按用途覆盖（用途为提示词版本去掉 `-vN` 后缀，如 `expense-handling-agent`），覆盖值进入目标指纹，变更后需重新授权。模型返回 429 时在同一超时预算内按整数秒 `Retry-After`（上限 10 秒）最多尝试 3 次；输出不符合协议时按 `agentflow.assist.invalid-output-repair-attempts`（默认 1，0–3）附加修复说明重试，传输失败因结果未知不重试。多次调用的用量合计记录，任一次未上报则合计为未上报，不当作 0。`AGENTFLOW_ASSIST_WORKER_ENABLED=false` 可停止新任务轮询，持久任务与历史仍保留。启用后摘要、普通草稿、预检解释、费用填报、费用风险五类任务分别按固定延时轮询，每类每批最多 10 项，共用专用的五线程有界调度池。一个慢模型请求不再阻塞其他类别；同类固定延时任务不会重叠，不同实例仍由数据库租约领取。普通调度和 Flowable 继续使用原自动配置。
+默认 `agentflow.assist.enabled=false`。普通 Java 部署通过 `AGENTFLOW_ASSIST_ENABLED`、`AGENTFLOW_ASSIST_ENDPOINT`、`AGENTFLOW_ASSIST_PROVIDER`、`AGENTFLOW_ASSIST_MODEL`、`AGENTFLOW_ASSIST_API_KEY` 和 `AGENTFLOW_ASSIST_TIMEOUT_SECONDS` 配置；超时 1–120 秒，默认 45 秒。`agentflow.assist.max-completion-tokens`（默认 4096，1–32768）限制单次输出；`agentflow.assist.purposes.<用途>` 可按用途覆盖 `endpoint`、`provider-id`、`model`、`api-key`、`timeout-seconds` 与 `max-completion-tokens`（用途为提示词版本去掉 `-vN` 后缀，如 `expense-handling-agent`）；端点、提供者和模型进入目标指纹，变更后需重新授权。模型返回 429 时在同一超时预算内按整数秒 `Retry-After`（上限 10 秒）最多尝试 3 次；输出不符合协议时按 `agentflow.assist.invalid-output-repair-attempts`（默认 1，0–3）附加修复说明重试，传输失败因结果未知不重试。多次调用的用量合计记录，任一次未上报则合计为未上报，不当作 0。`AGENTFLOW_ASSIST_WORKER_ENABLED=false` 可停止新任务轮询，持久任务与历史仍保留。启用后摘要、普通草稿、预检解释、费用填报、费用风险五类任务分别按固定延时轮询，每类每批最多 10 项，共用专用的五线程有界调度池。一个慢模型请求不再阻塞其他类别；同类固定延时任务不会重叠，不同实例仍由数据库租约领取。普通调度和 Flowable 继续使用原自动配置。
 
 生产 Compose 叠加 `compose.assist.yml`，模型 API key 放到受控文件，`AGENTFLOW_ASSIST_API_KEY_FILE` 只保存路径；入口拒绝空文件、不可读文件以及正文/文件双配置，不打印凭据。先用维护身份执行 V32 迁移，再滚动启动服务；历史 Agent 记录不会自动调用模型。端点必须是可信部署配置，前端只能确认指纹，不能改地址。示例 `model.example` 不是可调用服务。
+
+预览、确认、领取期限和发送使用同一次按用途解析的目标（`AssistConfiguration.target`），未覆盖的字段回退全局配置。领取租约按该用途的超时计算，另加 30 秒宽限：
+
+| 用途 | 租约组成 |
+|---|---|
+| 审批摘要、普通草稿、预检解释、费用风险 | 用途超时 + 30 秒 |
+| 票据抽取 | 原件读取 30 秒 + 用途超时（本地解析为 0）+ 30 秒 |
+| 费用填报草稿 | 财务目录超时 + 用途超时 + 30 秒 |
+| 报销自动循环 | 用途超时 ×（1 + 协议修复次数）+ 30 秒 |
+
+同一次请求的 429 重试共享用途超时，不重复叠加。
 
 输入目录显示已验证的目标主机、模型及提供者，并返回目标指纹。排队时必须提交同一个指纹；目标变化要求重新选择内容，不能借用旧授权。新模型密钥轮换不改变目标指纹。跨实例应统一模型目标和时间同步；不确定执行不自动重发，只记录租约超时。
 
@@ -51,6 +62,14 @@
 
 ## 模型用量与耗时（2026-10-09）
 
-六类 OpenAI 兼容适配器共用的 `OpenAiTextClient` 记录响应耗时、提示版本和提供者返回的 `prompt_tokens`、`completion_tokens`、`total_tokens`，沿用工作器恢复的追踪上下文。`REPORTED` 表示收到一致的非负整数，`NOT_REPORTED` 表示提供者未给出用量，`INVALID` 表示格式、范围或合计不一致。后两者的 token 值为 null，不能按零计费。传输失败单独记录受控错误码与耗时，不输出凭据、发送正文、响应正文或账户数据。
+六类 OpenAI 兼容适配器共用的 `OpenAiTextClient` 记录响应耗时、提示版本和提供者返回的 `prompt_tokens`、`completion_tokens`、`total_tokens`，沿用工作器恢复的追踪上下文。`REPORTED` 表示收到一致的非负整数，`NOT_REPORTED` 表示提供者未给出用量，`INVALID` 表示格式、范围或合计不一致。后两者的 token 值为 null，不能按零计费。
+
+推理模型的合计有两种口径：推理量已包含在输出中，或在输入、输出之外单独列出。系统保留供应商原始总计，并记录 `reasoningTokens`（推理总量）和 `reasoningOutsideOutput`（未计入输出的部分），总计始终等于输入、输出与后者之和。供应商没有给出明细时 `reasoningTokens` 为 null；总计既不等于输入加输出、又没有相符的推理明细时，整条用量为 `INVALID`。同一次执行内的修复重试逐项累计。
+
+日度配额按总计计算。指标 `agentflow.agent.tokens` 的 `direction` 分为 `input`、`output`、`reasoning`，其中 `reasoning` 只统计未计入输出的部分，三者之和等于总计。新字段保存在原 JSON 中，没有数据库迁移；旧记录没有这两项，页面只说明总计与输入输出之和的差额，不推断为推理量。旧程序会忽略新字段，可以直接回退。
+
+Java、网页和离线评测共用样例 `agentflow-server/src/test/resources/agent/token-usage-samples.json`，修改口径时三端一起核对。
+
+传输失败单独记录受控错误码与耗时，不输出凭据、发送正文、响应正文或账户数据。
 
 这些日志用于接入日志系统观察传输情况，没有模型定价、账单核算或用量持久台账；收到合法 JSON 也不代表业务建议通过校验。企业模型厂商尚未选定，当前证据来自本机合成模型。

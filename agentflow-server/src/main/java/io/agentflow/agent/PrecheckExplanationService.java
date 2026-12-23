@@ -56,12 +56,13 @@ public class PrecheckExplanationService {
         var report = owned(reportId); var job = precheck(report, precheckId);
         String unavailable = checks.explanationFailure(job, report, Instant.now());
         if (unavailable == null) unavailable = modelFailure(null);
+        var target = unavailable == null ? configuration.target(PrecheckExplanationRun.PROMPT_VERSION) : null;
         var observation = job.result() == null ? null : job.result().observation();
         return new InputOptions(job.input().id(), job.input().applicationVersion(), job.input().financialVersion(),
                 job.input().attempt(), job.status(), job.completedAt(), observation == null ? null : observation.validUntil(),
-                unavailable == null, unavailable, unavailable == null ? configuration.getProviderId() : null,
-                unavailable == null ? configuration.modelFor(PrecheckExplanationRun.PROMPT_VERSION) : null, unavailable == null ? configuration.uri().getAuthority() : null,
-                unavailable == null ? configuration.targetDigest(PrecheckExplanationRun.PROMPT_VERSION) : null,
+                unavailable == null, unavailable, target == null ? null : target.providerId(),
+                target == null ? null : target.model(), target == null ? null : target.destination(),
+                target == null ? null : target.digest(),
                 unavailable == null ? sources.available(report, job) : List.of());
     }
 
@@ -127,7 +128,7 @@ public class PrecheckExplanationService {
         if (run.expired(now)) { fail(run, AssistRun.Failure.MODEL_TIMEOUT, now); return null; }
         if (run.state().status() != PrecheckExplanationRun.Status.QUEUED) return null;
         String modelUnavailable = modelFailure(run.context().targetDigest());
-        run.start(1, now, now.plusSeconds(LEASE_GRACE_SECONDS + (modelUnavailable == null ? configuration.getTimeoutSeconds() : 0))); save(run, 1);
+        run.start(1, now, now.plusSeconds(LEASE_GRACE_SECONDS + (modelUnavailable == null ? configuration.timeoutSecondsFor(PrecheckExplanationRun.PROMPT_VERSION) : 0))); save(run, 1);
         if (modelUnavailable != null) { fail(run, AssistRun.Failure.MODEL_UNAVAILABLE, now); return null; }
         var report = reports.find(tenant, run.context().input().reportId()).orElseThrow();
         if (currentFailure(report, run.context(), now) != null) { fail(run, AssistRun.Failure.INPUT_UNAVAILABLE, now); return null; }

@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.agentflow.approval.operations.mapper.ApprovalEfficiencyMapper">
+    <sql id="scope">
+        FROM approval_submission_round r JOIN approval_application a ON a.tenant_id=r.tenant_id AND a.id=r.application_id
+        WHERE r.tenant_id=#{scope.tenantId}
+        <choose>
+            <when test="scope.current">AND r.status='IN_APPROVAL' AND a.status='IN_APPROVAL' AND a.round_no=r.round_no</when>
+            <otherwise>AND r.submitted_at&gt;=#{scope.from} AND r.submitted_at&lt;#{scope.to}</otherwise>
+        </choose>
+        <if test="scope.processKey != ''">AND a.process_key=#{scope.processKey}</if>
+        <if test="scope.definitionVersion != null">AND r.definition_version=#{scope.definitionVersion}</if>
+        <if test="scope.organization != null">AND (LOWER(r.initiator_legal_entity_name) LIKE #{scope.organization} ESCAPE '!'
+            OR LOWER(r.initiator_department_name) LIKE #{scope.organization} ESCAPE '!' OR LOWER(r.initiator_position_name) LIKE #{scope.organization} ESCAPE '!')</if>
+    </sql>
+
+    <sql id="bound">
+        scoped AS (SELECT r.tenant_id,r.application_id,r.round_no,r.process_instance_id,r.definition_version,a.process_key,a.business_no,a.title
+            <include refid="scope"/>),
+        bound AS (SELECT r.* FROM scoped r
+            WHERE EXISTS (SELECT 1 FROM ACT_HI_VARINST v WHERE v.PROC_INST_ID_=r.process_instance_id AND v.EXECUTION_ID_=r.process_instance_id
+                AND v.TASK_ID_ IS NULL AND v.NAME_='tenantId' AND v.TEXT_=r.tenant_id)
+            AND EXISTS (SELECT 1 FROM ACT_HI_VARINST v WHERE v.PROC_INST_ID_=r.process_instance_id AND v.EXECUTION_ID_=r.process_instance_id
+                AND v.TASK_ID_ IS NULL AND v.NAME_='applicationId' AND v.TEXT_=r.application_id)
+            AND EXISTS (SELECT 1 FROM ACT_HI_VARINST v WHERE v.PROC_INST_ID_=r.process_instance_id AND v.EXECUTION_ID_=r.process_instance_id
+                AND v.TASK_ID_ IS NULL AND v.NAME_='roundNo' AND v.LONG_=r.round_no))
+    </sql>
+
+    <!-- 同一节点中时间相接的任务是一次办理：会签成员同时激活，加签成员在办理期间加入；退回后再次激活则另算一次。
+         decision：1 为同意或反对票，2 为直接结束节点的结论。MI_END 是引擎在会签达到门槛后关闭其余成员的原因，
+         Delete MI execution 是减签；撤回、终止和其他分支驳回都会留下别的原因。 -->
+    <sql id="visits">
+        WITH <include refid="bound"/>,
+        node_tasks AS (SELECT r.application_id,r.round_no,r.process_key,r.definition_version,r.business_no,r.title,
+                COALESCE(h.TASK_DEF_KEY_,'') AS node_id,h.NAME_ AS node_name,h.ID_ AS task_id,h.START_TIME_ AS started,h.END_TIME_ AS ended,h.DELETE_REASON_ AS reason,
+                <choose>
+                    <when test="scope.current">CAST(NULL AS INTEGER) AS decision,
+                        CASE WHEN EXISTS (SELECT 1 FROM ACT_RU_TASK u WHERE u.ID_=h.ID_ AND u.SUSPENSION_STATE_=1) THEN 1 ELSE 0 END AS waiting</when>
+                    <otherwise>(SELECT MAX(CASE WHEN e.action IN ('RETURN','REJECT','RETURN_TO_NODE') THEN 2 ELSE 1 END) FROM audit_event_history e
+                        WHERE e.tenant_id=r.tenant_id AND e.application_id=r.application_id AND e.aggregate_type='Task' AND e.aggregate_id=h.ID_
+                          AND e.action IN ('APPROVE','VOTE_REJECT','RETURN','REJECT','RETURN_TO_NODE')) AS decision,0 AS waiting</otherwise>
+                </choose>
+            FROM ACT_HI_TASKINST h JOIN bound r ON h.PROC_INST_ID_=r.process_instance_id
+            WHERE (h.TENANT_ID_ IS NULL OR h.TENANT_ID_='' OR h.TENANT_ID_=r.tenant_id)),
+        marked AS (SELECT t.*,CASE WHEN t.started&gt;MAX(COALESCE(t.ended,TIMESTAMP '9999-12-31 00:00:00'))
+                OVER (PARTITION BY t.application_id,t.round_no,t.node_id ORDER BY t.started,t.task_id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+                THEN 1 ELSE 0 END AS reopened FROM node_tasks t),
+        numbered AS (SELECT m.*,SUM(m.reopened) OVER (PARTITION BY m.application_id,m.round_no,m.node_id ORDER BY m.started,m.task_id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS visit_no FROM marked m),
+        visits AS (SELECT n.application_id,n.round_no,n.process_key,n.definition_version,n.business_no,n.title,n.node_id,n.visit_no,
+                MAX(n.node_name) AS node_name,MIN(n.started) AS started,MAX(n.ended) AS ended,SUM(n.waiting) AS waiting,
+                CASE WHEN COUNT(n.ended)&lt;COUNT(*) THEN 'UNFINISHED'
+                    WHEN SUM(CASE WHEN n.ended&lt;n.started THEN 1 ELSE 0 END)&gt;0 THEN 'INVALID_TIMING'
+                    WHEN SUM(CASE WHEN n.decision=2 OR n.reason='MI_END' THEN 1 ELSE 0 END)&gt;0 THEN 'COMPLETED'
+                    WHEN SUM(CASE WHEN n.decision IS NULL AND n.reason NOT IN ('completed','Delete MI execution') THEN 1 ELSE 0 END)&gt;0 THEN 'TERMINATED'
+                    WHEN MAX(n.decision) IS NULL OR SUM(CASE WHEN n.decision IS NULL AND COALESCE(n.reason,'completed')='completed' THEN 1 ELSE 0 END)&gt;0 THEN 'UNRECORDED'
+                    ELSE 'COMPLETED' END AS outcome
+            FROM numbered n GROUP BY n.application_id,n.round_no,n.process_key,n.definition_version,n.business_no,n.title,n.node_id,n.visit_no)
+    </sql>
+
+    <select id="rounds" resultType="io.agentflow.mybatis.SqlRow" timeout="15">
+        WITH spans AS (SELECT a.process_key,r.definition_version,r.initiator_legal_entity_name AS legal_entity,r.initiator_department_name AS department,
+                CASE WHEN r.round_no&gt;=3 THEN 3 ELSE r.round_no END AS round_number,r.status,
+                CASE WHEN r.status='APPROVED' AND r.completed_at&gt;=r.submitted_at THEN EXTRACT(EPOCH FROM r.completed_at)-EXTRACT(EPOCH FROM r.submitted_at) END AS seconds
+            <include refid="scope"/>)
+        SELECT <include refid="roundKeys"/> COUNT(*) AS rounds,COUNT(seconds) AS samples,
+            PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY seconds) AS p50,PERCENTILE_DISC(0.9) WITHIN GROUP (ORDER BY seconds) AS p90,
+            COALESCE(SUM(CASE WHEN status='RETURNED' THEN 1 ELSE 0 END),0) AS returned,COALESCE(SUM(CASE WHEN status='REJECTED' THEN 1 ELSE 0 END),0) AS rejected,
+            COALESCE(SUM(CASE WHEN status='IN_APPROVAL' THEN 1 ELSE 0 END),0) AS in_approval,
+            COALESCE(SUM(CASE WHEN status NOT IN ('APPROVED','RETURNED','REJECTED','IN_APPROVAL') THEN 1 ELSE 0 END),0) AS terminated,
+            COALESCE(SUM(CASE WHEN status='APPROVED' AND seconds IS NULL THEN 1 ELSE 0 END),0) AS invalid_timing
+        FROM spans
+        <choose>
+            <when test="dimension.name() == 'VERSION'">GROUP BY process_key,definition_version ORDER BY rounds DESC,process_key,definition_version DESC</when>
+            <when test="dimension.name() == 'ORGANIZATION'">GROUP BY legal_entity,department ORDER BY rounds DESC,legal_entity NULLS LAST,department NULLS LAST</when>
+            <when test="dimension.name() == 'ROUND_NUMBER'">GROUP BY round_number ORDER BY round_number</when>
+        </choose>
+        LIMIT #{limit}
+    </select>
+    <sql id="roundKeys">
+        <choose>
+            <when test="dimension.name() == 'VERSION'">process_key,definition_version,</when>
+            <when test="dimension.name() == 'ORGANIZATION'">legal_entity,department,</when>
+            <when test="dimension.name() == 'ROUND_NUMBER'">round_number,</when>
+        </choose>
+    </sql>
+
+    <select id="nodes" resultType="io.agentflow.mybatis.SqlRow" timeout="15">
+        <include refid="visits"/>,
+        spans AS (SELECT v.*,CASE WHEN v.outcome='COMPLETED' THEN EXTRACT(EPOCH FROM v.ended)-EXTRACT(EPOCH FROM v.started) END AS seconds FROM visits v)
+        SELECT process_key,definition_version,node_id,MAX(node_name) AS node_name,COUNT(*) AS visits,COUNT(DISTINCT application_id) AS applications,COUNT(seconds) AS samples,
+            PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY seconds) AS p50,PERCENTILE_DISC(0.9) WITHIN GROUP (ORDER BY seconds) AS p90,
+            SUM(CASE WHEN outcome='UNFINISHED' THEN 1 ELSE 0 END) AS unfinished,SUM(CASE WHEN outcome='TERMINATED' THEN 1 ELSE 0 END) AS terminated,
+            SUM(CASE WHEN outcome='UNRECORDED' THEN 1 ELSE 0 END) AS unrecorded,SUM(CASE WHEN outcome='INVALID_TIMING' THEN 1 ELSE 0 END) AS invalid_timing
+        FROM spans GROUP BY process_key,definition_version,node_id
+        ORDER BY p90 DESC NULLS LAST,visits DESC,process_key,definition_version,node_id LIMIT #{limit}
+    </select>
+
+    <select id="unverifiedRounds" resultType="long" timeout="15">
+        WITH <include refid="bound"/> SELECT (SELECT COUNT(*) FROM scoped)-(SELECT COUNT(*) FROM bound)
+    </select>
+
+    <select id="waitingNodes" resultType="io.agentflow.mybatis.SqlRow" timeout="15">
+        <include refid="visits"/>,
+        spans AS (SELECT v.*,CASE WHEN v.waiting&gt;0 THEN GREATEST(0,EXTRACT(EPOCH FROM CAST(#{now} AS TIMESTAMP))-EXTRACT(EPOCH FROM v.started)) END AS seconds
+            FROM visits v WHERE v.outcome='UNFINISHED')
+        SELECT process_key,definition_version,node_id,MAX(node_name) AS node_name,COUNT(seconds) AS approvals,SUM(waiting) AS tasks,COUNT(*)-COUNT(seconds) AS paused,
+            PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY seconds) AS p50,PERCENTILE_DISC(0.9) WITHIN GROUP (ORDER BY seconds) AS p90,
+            MIN(CASE WHEN waiting&gt;0 THEN started END) AS oldest,MAX(seconds) AS oldest_seconds,
+            SUM(COUNT(seconds)) OVER () AS total_approvals,SUM(SUM(waiting)) OVER () AS total_tasks,SUM(COUNT(*)-COUNT(seconds)) OVER () AS total_paused
+        FROM spans GROUP BY process_key,definition_version,node_id
+        ORDER BY oldest NULLS LAST,process_key,definition_version,node_id LIMIT #{limit}
+    </select>
+
+    <select id="waitingApprovals" resultType="io.agentflow.mybatis.SqlRow" timeout="15">
+        <include refid="visits"/>
+        SELECT application_id,business_no,title,round_no,started,waiting FROM visits
+        WHERE outcome='UNFINISHED' AND waiting&gt;0 AND node_id=#{nodeId}
+        <if test="afterId != null">AND (started&gt;#{afterStartedAt} OR started=#{afterStartedAt} AND application_id&gt;#{afterId})</if>
+        ORDER BY started,application_id LIMIT #{limit}
+    </select>
+</mapper>

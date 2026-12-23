@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue'
-import type { ConfirmationRequest } from '../unsavedConfirmation'
+import type { ConfirmationAnswer, ConfirmationRequest } from '../unsavedConfirmation'
 
 const props = defineProps<{ request: ConfirmationRequest; returnFocus: HTMLElement | null; fallbackFocus: HTMLElement | null }>()
-const emit = defineEmits<{ answer: [id: number, accepted: boolean] }>()
+const emit = defineEmits<{ answer: [id: number, answer: ConfirmationAnswer] }>()
 const dialog = ref<HTMLElement | null>(null)
 const cancelButton = ref<HTMLButtonElement | null>(null)
 const titleId = `unsaved-confirmation-${props.request.id}-title`
 const descriptionId = `unsaved-confirmation-${props.request.id}-description`
 let previousOverflow = ''
 
-function answer(accepted: boolean) { emit('answer', props.request.id, accepted) }
+function answer(value: ConfirmationAnswer) { emit('answer', props.request.id, value) }
 function keyHandler(event: KeyboardEvent) {
   if (event.key === 'Escape') { event.preventDefault(); answer(false); return }
   if (event.key !== 'Tab' || !dialog.value) return
@@ -52,7 +52,8 @@ onUnmounted(async () => {
         <p :id="descriptionId" class="confirmation-description">{{ request.description ?? '继续操作会放弃设计器中未保存的修改。选择“继续编辑”可保留当前内容。' }}</p>
         <div class="confirmation-actions">
           <button ref="cancelButton" class="secondary" type="button" @click="answer(false)">继续编辑</button>
-          <button class="primary" type="button" @click="answer(true)">{{ request.confirmLabel }}</button>
+          <button :class="request.saveLabel ? 'secondary' : 'primary'" type="button" @click="answer(true)">{{ request.confirmLabel }}</button>
+          <button v-if="request.saveLabel" class="primary" type="button" @click="answer('save')">{{ request.saveLabel }}</button>
         </div>
       </section>
     </div>

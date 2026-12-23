@@ -655,7 +655,8 @@ curl --fail http://127.0.0.1:8080/api/v1/auth/options
 | `agentflow.idempotency.purge-enabled` / `purge-delay-ms` | `true` / `3600000` | 过期幂等响应正文的分批清理开关与间隔 |
 | `agentflow.assist.max-completion-tokens` | `4096` | 单次模型输出上限（1–32768） |
 | `agentflow.assist.invalid-output-repair-attempts` | `1` | 输出不符合协议时的修复重试次数（0–3）；传输失败不重试 |
-| `agentflow.assist.purposes.<用途>.model` / `.max-completion-tokens` | 空 | 按用途覆盖模型与输出上限，用途为提示词版本去掉 `-vN` 后缀，覆盖值计入目标指纹 |
+| `agentflow.assist.purposes.<用途>.endpoint` / `.provider-id` / `.model` / `.api-key` | 空 | 按用途覆盖目标与凭据，用途为提示词版本去掉 `-vN` 后缀；端点、提供者和模型计入目标指纹，凭据不计入 |
+| `agentflow.assist.purposes.<用途>.timeout-seconds` / `.max-completion-tokens` | 空 | 按用途覆盖单次超时（1–120 秒）与输出上限，不计入目标指纹 |
 
 启用模型前配置完整端点、模型和凭据，并在界面预览实际发送范围。生产使用 HTTPS；回环 HTTP 仅用于本地夹具。`compose.assist.yml` 与生产 Compose 合用，从密钥文件注入凭据；附件覆盖文件可与演示或生产 Compose 合用，挂载目录必须事先存在。详细示例见[受控模型配置](docs/agent-execution.md)、[原件配置](docs/field-attachments.md)和[生产环境示例](deploy/production/production.env.example)。
 
@@ -754,7 +755,7 @@ GitHub Actions 还执行 PostgreSQL 迁移与共享会话、组织/字段/财务
 | 预算、凭证与付款 | [预算原操作](docs/budget-operations.md)、[科目映射管理](docs/account-mapping-configuration.md)、[会计端口](docs/accounting-ports.md)、[挂账准备](docs/voucher-preparation.md)、[凭证工作区](docs/voucher-workspace.md)、[付款授权与出纳](docs/payment-workspace.md)、[原付款执行](docs/payment-execution.md)、[付款凭证](docs/payment-vouchers.md)、[核销](docs/expense-settlement.md)、[归档](docs/expense-archives.md) |
 | 财务异常与原账 | [凭证争议](docs/voucher-dispute-resolution.md)、[付款争议](docs/payment-dispute-resolution.md)、[付款安全结束](docs/payment-retirement.md)、[账户变更复核](docs/payment-payee-review.md)、[回调](docs/payment-callbacks.md)、[凭证冲回](docs/voucher-reversal-commands.md)、[报销退票](docs/expense-payment-returns.md)、[供应商付款](docs/supplier-payments.md) |
 | 消息、事件与集成 | [站内通知](docs/notification-inbox.md)、[偏好](docs/notification-preferences.md)、[外发投递](docs/notification-delivery.md)、[企业微信](docs/wecom-notifications.md)、[Webhook](docs/webhook-delivery.md)、[投递概况](docs/webhook-overview.md)、[事件契约](docs/event-contracts.md)、[开放 API](docs/openapi-reference.md) |
-| 企业身份与系统自检 | [OIDC 登录](docs/enterprise-oidc.md)、[共享会话](docs/shared-enterprise-sessions.md)、[后通道注销](docs/oidc-backchannel-logout.md)、[企业账号退出](docs/provider-initiated-logout.md)、[租户初始化](docs/tenant-initialization.md)、[自检边界](docs/system-adapter-checks.md) |
+| 企业身份与系统自检 | [企业接入与账号安全](docs/enterprise-access.md)、[OIDC 登录](docs/enterprise-oidc.md)、[共享会话](docs/shared-enterprise-sessions.md)、[后通道注销](docs/oidc-backchannel-logout.md)、[企业账号退出](docs/provider-initiated-logout.md)、[租户初始化](docs/tenant-initialization.md)、[自检边界](docs/system-adapter-checks.md) |
 | 企业集成扩展 | [组织同步](docs/organization-sync.md)、[电子签与回执](docs/electronic-signatures.md)、[财务模板配套](docs/financial-template-examples.md)、[业务追踪](docs/operation-tracing.md) |
 | 安装、恢复与运行维护 | [**上线检查清单**](docs/production-go-live-checklist.md)、[演示安装](docs/demo-installation.md)、[演示备份](docs/demo-backup-recovery.md)、[生产迁移](docs/production-database-lifecycle.md)、[生产容器](docs/production-container-deployment.md)、[多实例接续](docs/multi-instance-deployment.md)、[监控](docs/production-monitoring.md)、[生产恢复](docs/production-backup-recovery.md)、[容量](docs/capacity-baseline.md) |
 | 已知缺口与图稿维护 | [当前未完成台账](docs/remaining-task-ledger.md)、[原需求核对](docs/product-goal-gap-audit.md)、[图稿与源码索引维护](docs/architecture/README.md) |

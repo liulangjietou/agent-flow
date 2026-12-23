@@ -57,12 +57,15 @@ import type { FirstWorkflowReport } from './firstWorkflow'
 import type { ApplicationComment, CommentDraft, CommentPage, CommentQuery } from './applicationComments'
 import { readCommentMentionPage, validateCommentReceipt, type CommentMentionFilter, type CommentMentionPage } from './commentMentions.js'
 import type { OperationsFilter, OperationsReport } from './approvalOperations'
+import type { WaitingFilter } from './approvalEfficiency'
+import type { DiagnosisFilter, DiagnosisPage } from './approvalDiagnosis'
+import type { BranchSample, HealthFinding } from './definitionHealth'
 import type { FinancialFilter } from './expenseFinancialReporting'
 import type { AssigneeOption } from './definitionAssignees'
 import type { FormAssigneeOption } from './formAssignees'
 import type { ApiDocument } from './apiReference'
 import { PendingWrites, type WriteRequest } from './pendingWrites.js'
-import { validateTaskAssignmentReceipt } from './taskActions.js'
+import { validateTaskActionReceipt, type TaskActionReceipt } from './taskActions.js'
 import { validateTaskFieldsReceipt, type TaskFieldsInput, type TaskFieldsReceipt } from './taskFields.js'
 import { validateTaskRoutingReceipt, type TaskAppendInput, type TaskReturnInput, type TaskRoutingReceipt } from './taskRouting.js'
 import { validateCountersignReceipt, type CountersignInput, type CountersignReceipt, type CountersignView } from './countersignMembership.js'
@@ -74,6 +77,7 @@ import type { ExpenseDetail, ExpenseWorkflow, ExpensePage, ExpenseItem, ExpenseF
 import type { FinanceCatalog, ExpenseCreate, ExpenseRevise, PrecheckOptions, PrecheckInput, PrecheckView, InvoiceItem } from './expenseDraft'
 import type { InvoiceOriginal, InvoiceUploadInput, InvoiceWalletOptions, InvoiceVerificationOptions, InvoiceVerificationInput, InvoiceVerificationJob, InvoiceConflict } from './invoiceWallet'
 import type { AdvanceRequestItem, AdvanceDetail, AdvanceCreate, AdvanceRevise, AdvanceReceipt, AdvanceVersions, AdvanceCheckOptions, AdvanceCheckInput, AdvanceCheckView } from './advanceRequest'
+import { validateRevocationReceipt, type ProcurementRevokeInput, type ProcurementVoucherDraft } from './procurementFinance.js'
 import type { ProcurementPaymentItem, ProcurementDetail, ProcurementCreate, ProcurementRevise, ProcurementReceipt, ProcurementVersions, ProcurementCheckOptions, ProcurementCheckInput, ProcurementCheckView } from './procurementPayment'
 import type { BudgetAdjustmentItem, BudgetAdjustmentDetail, BudgetAdjustmentCreate, BudgetAdjustmentRevise, BudgetAdjustmentReceipt, BudgetAdjustmentVersions, BudgetAdjustmentCheckOptions, BudgetAdjustmentCheckInput, BudgetAdjustmentCheckView } from './budgetAdjustment'
 import type { RepaymentView, RepaymentQueryInput, RepaymentRecordInput, RepaymentActionReceipt } from './advanceRepayment'
@@ -88,11 +92,12 @@ import type { ExpenseReturnView, ExpenseReturnQueryInput, ExpenseReturnRegisterI
 import type { AdjustmentView, AdjustmentPrepareInput, AdjustmentAuthorizeInput, AdjustmentOperationInput, AdjustmentRetireInput, AdjustmentPreparationReceipt, AdjustmentActionReceipt } from './expenseResourceAdjustment'
 import type { PartialView, PartialReceipt, PartialCreateInput, PartialOriginalInput, PartialSourceInput, PartialPrepareInput, PartialAuthorizeInput, PartialActionInput, PartialRetireInput, PartialDisputeInput } from './expensePartialAdjustment'
 import type { ExpenseArchiveView } from './expenseArchive'
+import { readAccessStatus, readAccounts, readEnrollment, readOwnAccount, readProviders, readRetention, readRetentionPreview, type LocalAccount, type OidcProviderInput, type RetentionRun } from './enterpriseAccess.js'
 import type { PlanItem, PlanDetail, PlanCreate, PlanRevise, PlanReceipt, PlanVersions, PlanCheckOptions, PlanCheckInput, PlanCheckView } from './expensePlan'
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api/v1'
 
 /** 登录方式由部署配置决定，防伪令牌只保留在内存。@author owlzhangfq@gmail.com */
-export interface AuthOptions { mode: 'DEMO' | 'OIDC' | 'UNCONFIGURED'; loginUrl?: string; csrfHeader?: string; csrfToken?: string; csrfParameter?: string; providerLogoutUrl?: string; sessionRefreshUrl?: string }
+export interface AuthOptions { mode: 'DEMO' | 'OIDC' | 'UNCONFIGURED'; localLogin?: boolean; loginUrl?: string; csrfHeader?: string; csrfToken?: string; csrfParameter?: string; providerLogoutUrl?: string; sessionRefreshUrl?: string }
 const AUTH_OPTIONS_TIMEOUT_MS = 10_000
 let authentication: AuthOptions | null = null
 let requestActor: Pick<Actor, 'tenantId' | 'userId'> | null = null
@@ -126,7 +131,7 @@ export interface BranchDiagnostic {
   gatewayId: string; field: string; edgeIds: string[]; sampleValue?: string | null; missingValue: boolean
 }
 /** 发布就绪检查同时返回阻断规则码与可定位的分支诊断。@author owlzhangfq@gmail.com */
-export interface ValidationResult { errors: string[]; branchDiagnostics: BranchDiagnostic[] }
+export interface ValidationResult { errors: string[]; branchDiagnostics: BranchDiagnostic[]; findings?: HealthFinding[]; branchSamples?: BranchSample[] }
 /** 服务端保存的发布事实；旧版本可能缺少完整记录。@author owlzhangfq@gmail.com */
 export interface PublicationResponse {
   recorded: boolean
@@ -471,7 +476,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       NOTIFICATION_DUPLICATE_ACK_REQUIRED: '接收方可能已经收到，请明确确认可能重复后再重试。',
       TASK_FIELD_NOT_EDITABLE: '当前节点不能修改这些字段，请刷新任务后重试。', TASK_FIELD_CHANGE_CONFLICT: '内容没有变化，或修改会清除、影响你无权修改的其他字段，未保存。',
       TASK_RETURN_TARGET_UNAVAILABLE: '不能退回到所选节点，请刷新任务后重新选择。', TASK_ROUTING_UNSUPPORTED: '这类申请的审批步骤是固定的，不能退回节点或追加审批人。',
-      TASK_RELEASE_AFTER_APPROVAL: '上一位审批人已同意并指定由你继续审批，请直接作出决定或转交。', APPROVAL_REJECTION_POLICY_INVALID: '按票统计驳回只适用于“任一人通过”和“按比例会签”。',
+      TASK_RELEASE_AFTER_APPROVAL: '上一位审批人已同意并指定由你继续审批，请直接作出决定或转交。', TASK_RELEASE_WITHOUT_CANDIDATE: '释放后没有其他人可以领取这项任务，请作出决定或转交给其他审批人。', APPROVAL_REJECTION_POLICY_INVALID: '按票统计驳回只适用于“任一人通过”和“按比例会签”。',
       SELF_SERVICE_PROXY_DISABLED: '本系统未开放自助设置代理，请联系管理员。',
       START_SCOPE_DENIED: '你不在这个流程的可发起范围内，请联系流程管理员。', INVALID_START_SCOPE: '发起范围无效，请核对所选人员和调整说明。',
       URGE_TOO_FREQUENT: '刚刚已经提醒过处理人，请稍后再催办。', URGE_NO_RECIPIENTS: '当前没有可以提醒的其他处理人。',
@@ -500,7 +505,16 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       TENANT_ALREADY_INITIALIZED: '当前租户已完成初始化，请重新读取原记录，不能再次创建。',
       INITIALIZATION_PERSON_CHANGED: '已有管理员人员信息已变化或已停用，请重新读取并在组织与人员中核对。',
       INITIALIZATION_CHANNEL_CHANGED: '所选通知渠道的绑定已变化或不可用，请重新读取并核对通知选择。',
-      UNAUTHENTICATED: path === '/auth/login' ? '用户名或密码错误，请重新输入。' : '登录已失效，请重新登录。',
+      LOCAL_USER_EXISTS: '用户名已存在，请更换用户名，或在账号列表中修改原账号。',
+      LOCAL_ACCOUNT_REQUIRED: '你当前不是用本地账号登录，不能修改这项设置。',
+      LOCAL_ACCOUNT_SELF_RESTRICTION: '不能停用自己的账号或移除自己的管理员角色，请由其他管理员操作。',
+      CURRENT_PASSWORD_INCORRECT: '当前口令不正确，请重新输入。',
+      ACCOUNT_LOCKED: '连续输错次数过多，账号已临时锁定，请稍后再试。',
+      MFA_CODE_REQUIRED: '此账号已启用多因素认证，请输入验证器中的动态码。',
+      MFA_CODE_INVALID: '动态码不正确或已过期，请输入验证器当前显示的 6 位数字。如果一直失败，请核对设备时间。',
+      MFA_ALREADY_ENABLED: '多因素认证已经启用。更换验证器时，请先停用再重新绑定。',
+      INVALID_OIDC_PROVIDER: '身份源配置无效，请核对标识、https 地址、客户端标识和密钥。',
+      UNAUTHENTICATED: path === '/auth/login' || path === '/auth/local/login' ? '用户名或密码错误，请重新输入。' : '登录已失效，请重新登录。',
       FORM_VALIDATION_FAILED: '部分表单字段未通过校验，请按提示修改。',
       INVALID_RISK_POLICY: '风险规则配置无效，请核对唯一标识、公开说明、等级和条件。',
       INVALID_SUBMISSION_RISK: '风险规则的标识、公开说明或等级不合法。',
@@ -659,7 +673,7 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
   const comment = /^\/applications\/([^/?]+)\/comments$/.exec(operation.path)
   if (comment) validateCommentReceipt(result, decodeURIComponent(comment[1]!), JSON.parse(operation.body!) as CommentDraft)
   const taskAction = /^\/tasks\/([^/?]+)\/actions$/.exec(operation.path)
-  if (taskAction) validateTaskAssignmentReceipt(result, decodeURIComponent(taskAction[1]!), JSON.parse(operation.body!) as TaskActionInput)
+  if (taskAction) validateTaskActionReceipt(result, decodeURIComponent(taskAction[1]!), JSON.parse(operation.body!) as TaskActionInput)
   if (/^\/expense-reports\/[^/?]+\/handling-tasks(?:\/[^/?]+\/(close|inspect))?$/.test(operation.path)) validateHandlingReceipt(result, operation.path, operation.body!)
   if (/\/handling-tasks\/[^/?]+\/agent(?:\/(resume|cancel))?$/.test(operation.path)) validateAgentMutation(result, operation.path, operation.body!)
   if (/\/handling-tasks\/[^/?]+\/reads\/[^/?]+\/resume$/.test(operation.path)) validateReadRecovery(result, operation.path)
@@ -670,6 +684,8 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
   if (routing) validateTaskRoutingReceipt(result, decodeURIComponent(routing[1]!), routing[2] === 'return-to-node' ? 'RETURN_TO_NODE' : 'APPEND_APPROVER', JSON.parse(operation.body!))
   const filling = /^\/tasks\/([^/?]+)\/fields$/.exec(operation.path)
   if (filling) validateTaskFieldsReceipt(result, decodeURIComponent(filling[1]!), JSON.parse(operation.body!))
+  const revocation = /^\/procurement-payments\/([^/?]+)\/revoke$/.exec(operation.path)
+  if (revocation) validateRevocationReceipt(result, decodeURIComponent(revocation[1]!), JSON.parse(operation.body!) as ProcurementRevokeInput)
   const timer = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/timers\/([^/?]+)\/retry$/.exec(operation.path)
   if (timer) validateTimerReceipt(result as TimerReceipt, decodeURIComponent(timer[1]!), Number(timer[2]), decodeURIComponent(timer[3]!), JSON.parse(operation.body!) as TimerRetryInput)
   const reassignment = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/runtime\/tasks\/([^/?]+)\/reassign$/.exec(operation.path)
@@ -685,6 +701,15 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
 })
 function write<T>(path: string, method: WriteRequest['method'], label: string, body?: unknown) {
   return writeRequests.run<T>({ path, method, label, body: body === undefined ? undefined : JSON.stringify(body) })
+}
+
+/** 含口令或密钥的写入不保留请求正文，结果未知时重新读取核对，不提供原样重放。 */
+async function writeSecret(path: string, method: WriteRequest['method'], body: unknown) {
+  try { return await request<unknown>(path, { method, body: JSON.stringify(body), headers: { 'Idempotency-Key': crypto.randomUUID() } }) }
+  catch (error) {
+    if ((error as ApiError).status !== 0) throw error
+    throw { ...error as ApiError, message: '连接中断，结果尚未确认。请重新读取并核对，再决定是否重新操作。' } satisfies ApiError
+  }
 }
 
 export const api = {
@@ -835,6 +860,9 @@ export const api = {
   procurementCheck: (id: string, jobId: string, signal: AbortSignal) => request<ProcurementCheckView>(`/procurement-payments/${encodeURIComponent(id)}/prechecks/${encodeURIComponent(jobId)}`, { signal, cache: 'no-store' }),
   submitProcurementPayment: (id: string, input: ProcurementVersions & { precheckId: string }) => write<ProcurementReceipt>(`/procurement-payments/${encodeURIComponent(id)}/submit`, 'POST', '正式提交采购付款申请', input),
   withdrawProcurementPayment: (id: string, input: ProcurementVersions & { comment: string }) => write<ProcurementReceipt>(`/procurement-payments/${encodeURIComponent(id)}/withdraw`, 'POST', '撤回采购付款申请', input),
+  procurementVoucherDraft: (id: string, roundNo: number, signal: AbortSignal) => request<ProcurementVoucherDraft>(`/procurement-payments/${encodeURIComponent(id)}/voucher-draft` + historyQuery({ roundNo }), { signal, cache: 'no-store' }),
+  downloadProcurementArchive: (id: string, roundNo: number, signal: AbortSignal) => request<Blob>(`/procurement-payments/${encodeURIComponent(id)}/archive/content` + historyQuery({ roundNo }), { signal, cache: 'no-store' }, 'zip'),
+  revokeProcurementPayment: (id: string, input: ProcurementRevokeInput) => write<ProcurementReceipt>(`/procurement-payments/${encodeURIComponent(id)}/revoke`, 'POST', '财务撤销采购付款批准', input),
   cancelProcurementPayment: (id: string, input: ProcurementVersions & { comment: string }) => write<ProcurementReceipt>(`/procurement-payments/${encodeURIComponent(id)}/cancel`, 'POST', '作废采购付款申请', input),
   budgetAdjustments: (filter: ExpenseFilter, signal: AbortSignal) => request<ExpensePage<BudgetAdjustmentItem>>('/budget-adjustments' + historyQuery(filter), { signal, cache: 'no-store' }),
   budgetAdjustment: (id: string, roundNo: number | undefined, signal: AbortSignal) => request<BudgetAdjustmentDetail>(`/budget-adjustments/${encodeURIComponent(id)}` + historyQuery({ roundNo }), { signal, cache: 'no-store' }),
@@ -1016,7 +1044,12 @@ export const api = {
   compareDefinition: (baselineId: string, body: ComparisonInput, signal: AbortSignal) => request<ComparisonResult>('/process-definitions/' + encodeURIComponent(baselineId) + '/compare', { method: 'POST', body: JSON.stringify(body), signal }),
   simulateDesign: (body: SimulationInput, signal: AbortSignal) => request<SimulationResult>('/process-definitions/simulate', { method: 'POST', body: JSON.stringify(body), signal }),
   previewFields: (body: FieldPreviewInput, signal: AbortSignal) => request<FieldPreviewResult>('/process-definitions/field-preview', { method: 'POST', body: JSON.stringify(body), signal }),
+  financeConsistency: (filter: { from: string; to: string }, signal: AbortSignal) => request<unknown>('/reports/finance-consistency' + historyQuery(filter), { signal }),
+  agentInsights: (filter: { from: string; to: string; kind?: string; providerId?: string; modelVersion?: string }, signal: AbortSignal) => request<unknown>('/operations/agent-usage' + historyQuery(filter), { signal, cache: 'no-store' }),
   expenseFinancialReport: (filter: FinancialFilter, signal: AbortSignal) => request<unknown>('/reports/expense-finance' + historyQuery(filter), { signal }),
+  approvalDiagnoses: (filter: DiagnosisFilter & { cursor?: string }, signal: AbortSignal) => request<DiagnosisPage>('/operations/approval-diagnoses' + historyQuery(filter), { signal }),
+  approvalEfficiency: (filter: OperationsFilter, signal: AbortSignal) => request<unknown>('/operations/approval-efficiency' + historyQuery(filter), { signal, cache: 'no-store' }),
+  approvalWaiting: (filter: WaitingFilter, signal: AbortSignal) => request<unknown>('/operations/approval-efficiency/waiting' + historyQuery(filter), { signal, cache: 'no-store' }),
   approvalOperations: (filter: OperationsFilter, signal: AbortSignal) => request<OperationsReport>('/operations/approvals' + historyQuery(filter), { signal }),
   firstWorkflow: (id: string, signal: AbortSignal) => request<FirstWorkflowReport>('/system/first-workflow' + (id ? '?definitionId=' + encodeURIComponent(id) : ''), { signal }),
   tenantInitialization: (signal: AbortSignal) => {
@@ -1024,6 +1057,22 @@ export const api = {
     return request('/system/initialization', { signal, cache: 'no-store' }).then(value => readInitializationState(value, actor))
   },
   initializeTenant: (input: InitializationRequest) => write<InitializationReceipt>('/system/initialization', 'POST', '初始化工作区', input),
+  accessStatus: (signal: AbortSignal) => request('/operations/access-status', { signal, cache: 'no-store' }).then(readAccessStatus),
+  localAccounts: (signal: AbortSignal) => request('/auth/local-users', { signal, cache: 'no-store' }).then(readAccounts),
+  createLocalAccount: (body: { username: string; displayName: string; password: string; roles: string[] }) => writeSecret('/auth/local-users', 'POST', body),
+  updateLocalAccount: (id: string, body: { enabled: boolean; roles: string[]; expectedVersion: number }) => write<LocalAccount>('/auth/local-users/' + encodeURIComponent(id), 'PATCH', '修改成员账号', body),
+  resetLocalPassword: (id: string, body: { newPassword: string; expectedVersion: number }) => writeSecret('/auth/local-users/' + encodeURIComponent(id) + '/reset-password', 'POST', body),
+  ownAccount: (signal: AbortSignal) => request('/auth/local/account', { signal, cache: 'no-store' }).then(readOwnAccount),
+  changeOwnPassword: (body: { currentPassword: string; newPassword: string }) => request<void>('/auth/local/password', { method: 'POST', body: JSON.stringify(body) }),
+  enrollMfa: () => request('/auth/local/mfa/enroll', { method: 'POST', cache: 'no-store' }).then(readEnrollment),
+  enableMfa: (totpCode: string) => request('/auth/local/mfa/enable', { method: 'POST', body: JSON.stringify({ totpCode }) }).then(value => readAccounts([value])[0]!),
+  disableMfa: (body: { currentPassword: string; totpCode: string }) => request('/auth/local/mfa/disable', { method: 'POST', body: JSON.stringify(body) }).then(value => readAccounts([value])[0]!),
+  oidcProviders: (signal: AbortSignal) => request('/auth/oidc-providers', { signal, cache: 'no-store' }).then(readProviders),
+  saveOidcProvider: (body: OidcProviderInput) => writeSecret('/auth/oidc-providers', 'PUT', body),
+  deleteOidcProvider: (id: string) => request<void>('/auth/oidc-providers/' + encodeURIComponent(id), { method: 'DELETE' }),
+  auditRetention: (signal: AbortSignal) => request('/operations/audit/retention', { signal, cache: 'no-store' }).then(readRetention),
+  previewRetention: (retentionDays: number) => request('/operations/audit/retention/preview?retentionDays=' + retentionDays, { cache: 'no-store' }).then(readRetentionPreview),
+  runRetention: (retentionDays: number) => write<RetentionRun>('/operations/audit/retention/run', 'POST', '归档超过保留期的审计记录', { retentionDays }),
   systemChecks: (signal: AbortSignal) => request<SystemCheckReport>('/system/checks', { signal }),
   applicationTimeline: (id: string, query: HistoryQuery = {}) => request<HistoryPage>('/applications/' + encodeURIComponent(id) + '/timeline' + historyQuery(query)),
   serviceTaskRuntime: (id: string, round: number, afterId: string | undefined, signal: AbortSignal) => request<ServiceTaskRuntimeView>(`/applications/${encodeURIComponent(id)}/rounds/${round}/service-tasks` + historyQuery({ limit: 25, afterId }), { signal, cache: 'no-store' }).then(value => readServiceTaskRuntime(value, id, round, afterId)),
@@ -1041,6 +1090,7 @@ export const api = {
   commentMentionOptions: (id: string, query: CommentMentionFilter, signal: AbortSignal) => request<CommentMentionPage>('/applications/' + encodeURIComponent(id) + '/comments/mention-options' + historyQuery(query), { signal, cache: 'no-store' }).then(value => readCommentMentionPage(value, id, query)),
   addApplicationComment: (id: string, body: CommentDraft) => write<ApplicationComment>('/applications/' + encodeURIComponent(id) + '/comments', 'POST', '追加申请评论', body),
   applicationAudit: (id: string, query: HistoryQuery = {}) => request<HistoryPage>('/applications/' + encodeURIComponent(id) + '/audit' + historyQuery(query)),
+  localLogin: (body: { tenantId: string; username: string; password: string; totpCode?: string }) => request<{ token: string; user: Actor }>('/auth/local/login', { method: 'POST', body: JSON.stringify(body) }),
   login: (body: { tenantId: string; username: string; password: string }) => request<{ token: string; user: Actor }>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   me: () => request<{ actor: Actor }>('/auth/me'),
   refreshSession: async () => {
@@ -1107,13 +1157,14 @@ export const api = {
   taskRecipients: (taskId: string, signal: AbortSignal) => request<string[]>(`/tasks/${encodeURIComponent(taskId)}/recipients`, { signal }),
   taskRouting: (taskId: string, signal: AbortSignal) => request<unknown>(`/tasks/${encodeURIComponent(taskId)}/routing`, { signal, cache: 'no-store' }),
   taskFields: (taskId: string, signal: AbortSignal) => request<unknown>(`/tasks/${encodeURIComponent(taskId)}/fields`, { signal, cache: 'no-store' }),
+  previewTaskFields: (taskId: string, body: TaskFieldsInput, signal: AbortSignal) => request<unknown>(`/tasks/${encodeURIComponent(taskId)}/fields/preview`, { method: 'POST', body: JSON.stringify(body), signal, cache: 'no-store' }),
   fillTaskFields: (taskId: string, body: TaskFieldsInput) => write<TaskFieldsReceipt>(`/tasks/${encodeURIComponent(taskId)}/fields`, 'POST', '填写审批节点字段', body),
   fieldChanges: (id: string, signal: AbortSignal) => request<unknown>(`/applications/${encodeURIComponent(id)}/field-changes`, { signal, cache: 'no-store' }),
   returnTaskToNode: (taskId: string, body: TaskReturnInput) => write<TaskRoutingReceipt>(`/tasks/${encodeURIComponent(taskId)}/return-to-node`, 'POST', '退回到指定节点', body),
   appendApprover: (taskId: string, body: TaskAppendInput) => write<TaskRoutingReceipt>(`/tasks/${encodeURIComponent(taskId)}/additional-approver`, 'POST', '同意并追加审批人', body),
   taskCountersignMembers: (taskId: string, signal: AbortSignal) => request<CountersignView>(`/tasks/${encodeURIComponent(taskId)}/countersign-members`, { signal, cache: 'no-store' }),
   changeCountersignMembers: (taskId: string, body: CountersignInput) => write<CountersignReceipt>(`/tasks/${encodeURIComponent(taskId)}/countersign-changes`, 'POST', body.action === 'ADD' ? '增加必要会签人' : '移除未决会签任务', body),
-  taskAction: (taskId: string, body: TaskActionInput) => write<{ taskId: string; action: string; applicationStatus: string; version: number }>(`/tasks/${encodeURIComponent(taskId)}/actions`, 'POST', '处理审批任务', body),
+  taskAction: (taskId: string, body: TaskActionInput) => write<TaskActionReceipt>(`/tasks/${encodeURIComponent(taskId)}/actions`, 'POST', '处理审批任务', body),
   searchAudit: (filters: AuditSearchFilters, signal: AbortSignal) => request<AuditSearchPage>('/operations/audit' + historyQuery(filters), { signal }),
   searchApplications: (filters: ApplicationSearchFilters, signal: AbortSignal) => request<ApplicationSearchPage>('/operations/applications' + historyQuery(filters), { signal }),
   searchVisibleApplications: (filters: ApplicationSearchFilters, signal: AbortSignal) => request<ApplicationSearchPage>('/applications/search' + historyQuery(filters), { signal }),

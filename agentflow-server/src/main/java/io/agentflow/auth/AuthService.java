@@ -116,6 +116,10 @@ public class AuthService implements TaskRecipientDirectory, DefinitionAssigneeDi
         return new LoginResult(token, actor);
     }
 
+    /** 企业身份源的角色成员只在登录时可见，本服务只能列全演示租户的账号。 */
+    @Override
+    public boolean resolvable(String tenantId, Set<String> roles) { return demoEnabled && demoTenant.equals(tenantId); }
+
     /** 演示目录与登录共用账号来源；禁用演示或跨租户时不提供接收人。 */
     @Override
     public List<String> approvers(String tenantId) {

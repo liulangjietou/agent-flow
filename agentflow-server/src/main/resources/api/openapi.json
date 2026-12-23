@@ -4326,7 +4326,7 @@
           "流程设计"
         ],
         "summary": "校验流程设计",
-        "description": "只读，不创建草稿。HTTP 200 的 errors 数组非空表示设计未通过；结构/表单解码失败可为 422。 管理员同时检查身份源中是否存在有效审批人；普通用户只检查结构，不开放账号存在性探测。 分支覆盖遗漏且无默认分支时为阻断错误，重叠或无法证明覆盖时为提醒；返回 branchDiagnostics 精确示例。草稿保存仍只要求结构与类型合法，发布重新执行完整检查。 节点和连线标识共享唯一空间，冲突返回 NODE_EDGE_ID_CONFLICT:标识；可选 key 与图元素冲突返回 PROCESS_KEY_CONFLICT:标识。创建、更新与发布始终使用实际流程标识复核。",
+        "description": "只读，不创建草稿。HTTP 200 的 errors 数组非空表示设计未通过；结构/表单解码失败可为 422。 管理员同时检查身份源中是否存在有效审批人；普通用户只检查结构，不开放账号存在性探测。 分支覆盖遗漏且无默认分支时为阻断错误，重叠或无法证明覆盖时为提醒；返回 branchDiagnostics 精确示例。草稿保存仍只要求结构与类型合法，发布重新执行完整检查。 节点和连线标识共享唯一空间，冲突返回 NODE_EDGE_ID_CONFLICT:标识；可选 key 与图元素冲突返回 PROCESS_KEY_CONFLICT:标识。创建、更新与发布始终使用实际流程标识复核。 findings 把同一结果整理为可定位的体检项：BLOCKING 与 errors 一一对应并阻止发布，WARNING 和 UNVERIFIED 只提醒；branchSamples 列出单一数字字段网关在每个阈值及其两侧的实际走向。",
         "x-access": "当前已登录账号",
         "x-idempotency": false,
         "responses": {
@@ -7992,6 +7992,315 @@
         }
       }
     },
+    "/api/v1/operations/approval-diagnoses": {
+      "get": {
+        "operationId": "approvalDiagnoses",
+        "tags": [
+          "工作台"
+        ],
+        "summary": "查找需要处理的在审申请",
+        "description": "ADMIN 租户内只读诊断。逐份核对在审申请的当前轮次、流程实例、办理人和期限，返回无人可办、已超时、状态不一致和待核实项目；正常等待须用 kind=WAITING 明确查询。目录无法列全人员时标为待核实，不报告无人可办。单次最多检查 500 份申请，nextCursor 存在表示后面还有申请没有检查，即使本页没有项目；同一申请的项目不会拆到两页，因此单页可能略多于 limit。接口不改变审批状态，actions 只说明可用的现有处理入口，执行时重新核对权限、版本和状态。",
+        "x-access": "ADMIN",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalDiagnosisPage"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "不缓存诊断结果",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_OPERATIONS_QUERY：类型、日期、流程版本、游标或未知查询参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "诊断类型；不填返回除正常等待外的全部项目",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "NO_APPROVER",
+                "OVERDUE",
+                "STATE_MISMATCH",
+                "UNVERIFIED",
+                "WAITING"
+              ]
+            }
+          },
+          {
+            "name": "processKey",
+            "in": "query",
+            "required": false,
+            "description": "精确流程标识，不填表示全部",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "definitionVersion",
+            "in": "query",
+            "required": false,
+            "description": "精确流程版本；必须同时提供 processKey",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "applicationId",
+            "in": "query",
+            "required": false,
+            "description": "只检查一份申请",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "本轮提交开始日期（UTC），不填不限制",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "本轮提交结束日期（UTC），包含该日",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "每页项目数",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 30
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "上一页返回的 nextCursor；筛选条件须保持不变",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/operations/agent-usage": {
+      "get": {
+        "operationId": "agentInsights",
+        "tags": [
+          "工作台"
+        ],
+        "summary": "汇总本租户助手运行、用量与人工复核",
+        "description": "ADMIN 只读。读完范围内的全部运行后汇总，不受本人列表的一百条限制；超过 10 万次时拒绝，不返回部分结果。不含人员、单据、运行编号、提示词、材料和凭据。成本只用服务商返回的用量和部署的价格文件估算。字段准确率与风险漏报率需要财务标注，不在此接口提供。",
+        "x-access": "ADMIN",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentInsightsReport"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "不缓存租户统计",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_AGENT_QUERY：日期、用途或模型筛选无效，或包含未知、重复参数",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "AGENT_INSIGHTS_RANGE_TOO_LARGE：范围内运行超过 10 万次，须缩短日期或只选一种用途",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "开始执行的 UTC 日期，默认 to 减 29 天；最长 366 天",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "结束 UTC 日期，包含该日，默认今天",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "用途",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "SUMMARY",
+                "DRAFT",
+                "INVOICE",
+                "EXPENSE_DRAFT",
+                "PRECHECK_EXPLANATION",
+                "EXPENSE_RISK",
+                "HANDLING"
+              ]
+            }
+          },
+          {
+            "name": "providerId",
+            "in": "query",
+            "required": false,
+            "description": "提供方标识",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "modelVersion",
+            "in": "query",
+            "required": false,
+            "description": "模型版本，须与 providerId 一起使用",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/operations/approvals": {
       "get": {
         "operationId": "approvalOperations",
@@ -8113,6 +8422,270 @@
             "schema": {
               "type": "string",
               "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/operations/approval-efficiency": {
+      "get": {
+        "operationId": "approvalEfficiency",
+        "tags": [
+          "工作台"
+        ],
+        "summary": "审批耗时与积压分析",
+        "description": "ADMIN 租户内只读快照。历史耗时按 UTC 提交日期取轮次，按流程版本、提交时组织、第几轮和节点给出 P50/P90、样本量及未计入的各类数量。节点时长取实际开始到得出结论，会签不累加成员，退回后再次办理另计一次。当前积压不受提交日期限制，与已完成耗时分开。归档审计记录不影响结果。",
+        "x-access": "ADMIN",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalEfficiencyReport"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "不缓存租户统计快照",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_OPERATIONS_QUERY：日期、流程版本、节点、组织、续页位置或未知查询参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "提交开始日期，默认结束日期减 29 天",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "提交结束日期，包含该日且不晚于当前 UTC 日期",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "processKey",
+            "in": "query",
+            "required": false,
+            "description": "精确流程标识，留空表示全部",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "definitionVersion",
+            "in": "query",
+            "required": false,
+            "description": "精确流程版本；必须同时提供 processKey",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "organization",
+            "in": "query",
+            "required": false,
+            "description": "冻结的法人、部门或岗位名称包含匹配，忽略大小写；%/_/!按字面量，空值不限制；最多128字符。",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/operations/approval-efficiency/waiting": {
+      "get": {
+        "operationId": "approvalWaiting",
+        "tags": [
+          "工作台"
+        ],
+        "summary": "节点当前等待的申请",
+        "description": "ADMIN 租户内只读明细，等待最久的在前，每页 20 项。续页时把最后一项的 startedAt 和 applicationId 作为 afterStartedAt、afterId 传回，两者必须同时提供。已暂停的申请不列出。",
+        "x-access": "ADMIN",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalWaitingPage"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "不缓存租户统计快照",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_OPERATIONS_QUERY：日期、流程版本、节点、组织、续页位置或未知查询参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "processKey",
+            "in": "query",
+            "required": true,
+            "description": "精确流程标识",
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1
+            }
+          },
+          {
+            "name": "definitionVersion",
+            "in": "query",
+            "required": true,
+            "description": "精确流程版本",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": true,
+            "description": "节点标识",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          },
+          {
+            "name": "organization",
+            "in": "query",
+            "required": false,
+            "description": "冻结的法人、部门或岗位名称包含匹配，忽略大小写；%/_/!按字面量，空值不限制；最多128字符。",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "afterStartedAt",
+            "in": "query",
+            "required": false,
+            "description": "上一页最后一项的 startedAt",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "afterId",
+            "in": "query",
+            "required": false,
+            "description": "上一页最后一项的 applicationId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
             }
           }
         ]
@@ -35644,6 +36217,154 @@
         ]
       }
     },
+    "/api/v1/tasks/{taskId}/fields/preview": {
+      "post": {
+        "operationId": "previewTaskFields",
+        "tags": [
+          "任务"
+        ],
+        "summary": "预览拟修改内容下适用的字段",
+        "description": "只读。按 values 重新计算显示条件和自动计算，返回此时适用的授权字段及其内容；不校验必填和格式，不保存、不产生修改记录。不返回显示条件，也不返回未授权的字段。申请版本变化时返回 CONCURRENCY_CONFLICT。",
+        "x-access": "APPROVER、当前有效审批资格及该任务的直接办理权；代理人和管理员没有额外权限。",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskEditableFields"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                },
+                "description": "禁止缓存申请内容。"
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、筛选参数或幂等键无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足，或 OIDC 会话 CSRF 验证失败（CSRF_INVALID，保留原幂等键后恢复会话）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本冲突、定义绑定冲突、委派状态冲突或幂等键复用/过期",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "领域规则、表单、流程图或状态校验不通过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "description": "资源标识",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-TOKEN",
+            "in": "header",
+            "required": false,
+            "description": "OIDC 模式必填；由 GET /api/v1/auth/options 取得，演示 Bearer 模式不需要。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-AgentFlow-Actor",
+            "in": "header",
+            "required": false,
+            "description": "OIDC 模式必填；URL 编码的 JSON 数组 [tenantId,userId]，对应本页面已确认的身份。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskFieldsInput"
+              },
+              "example": {
+                "expectedVersion": 4,
+                "values": {
+                  "approvedAmount": "1200.00"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tasks/{taskId}/fields": {
       "get": {
         "operationId": "taskEditableFields",
@@ -55718,6 +56439,111 @@
         ]
       }
     },
+    "/api/v1/reports/finance-consistency": {
+      "get": {
+        "operationId": "financeConsistency",
+        "tags": [
+          "费用报销"
+        ],
+        "summary": "核对单据、应付占用与付款是否一致",
+        "description": "FINANCE 只读检查。采购付款沿用原采购轮次的读取权限，报销沿用费用财务报表的可读范围；不可读的单据既不列出也不计数。日期为当前轮次的 UTC 提交日，规则与费用财务报表相同。退回、撤回和批准后保留占用属于正常；已批准但未授权只表示等待。结论取自已保存的状态，接口不查询外部系统，也不释放占用、付款或重试。",
+        "x-access": "FINANCE + original round readable",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinanceConsistencyResult"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "不缓存财务与权限快照",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色或当前资源权限不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误；客户端不能把结果未知的写入当作失败后创建新请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_EXPENSE_REPORT_QUERY：日期无效，或包含 from、to 以外的参数",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "FINANCE_CONSISTENCY_RANGE_TOO_LARGE：所选日期内未完成的采购付款或报销超过 1000 份，须缩小范围",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "提交开始 UTC 日期，默认 to 减 29 天",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "提交结束 UTC 日期，包含该日，默认今天",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/expense-reports/{id}/revoke": {
       "post": {
         "operationId": "revokeExpenseReport",
@@ -58313,8 +59139,8 @@
           "认证"
         ],
         "summary": "本地账号口令与 TOTP 登录",
-        "description": "独立本地账号登录，支持可选 6 位 TOTP MFA 校验与连续失败锁定。",
-        "x-access": "匿名；受演示开关与租户限制",
+        "description": "不启用企业登录时可用。启用多因素认证的账号必须提供 6 位动态码。口令错误和动态码错误都计入失败次数，达到上限后临时锁定；没有填写动态码不计入。",
+        "x-access": "匿名；启用企业登录时不可用",
         "x-idempotency": false,
         "responses": {
           "200": {
@@ -58398,7 +59224,7 @@
           "认证"
         ],
         "summary": "管理员查看本租户本地账号",
-        "description": "返回本租户已部署的通知通道元信息与员工动态收件绑定，不暴露凭据。",
+        "description": "返回本租户本地账号，不含口令和多因素密钥。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": false,
         "responses": {
@@ -58462,7 +59288,7 @@
           "认证"
         ],
         "summary": "管理员创建本地账号",
-        "description": "管理员为本租户员工配置邮箱或企微收件绑定，立即生效且不修改已入队消息的冻结摘要。",
+        "description": "在本租户创建本地账号。口令至少 10 个字符，同时包含字母和数字。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": true,
         "parameters": [
@@ -58578,7 +59404,7 @@
           "认证"
         ],
         "summary": "管理员更新本地账号启停与角色",
-        "description": "管理员为本租户员工配置邮箱或企微收件绑定，立即生效且不修改已入队消息的冻结摘要。",
+        "description": "停用账号或角色变化时，立即结束该账号的全部会话。管理员不能停用自己，也不能移除自己的 ADMIN 角色。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": true,
         "parameters": [
@@ -58692,6 +59518,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "LOCAL_ACCOUNT_SELF_RESTRICTION，或账号、角色不符合要求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -58703,7 +59539,7 @@
           "认证"
         ],
         "summary": "管理员重置本地账号口令",
-        "description": "管理员为本租户员工配置邮箱或企微收件绑定，立即生效且不修改已入队消息的冻结摘要。",
+        "description": "重置口令并立即结束该账号的全部会话。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": true,
         "parameters": [
@@ -58828,7 +59664,7 @@
           "认证"
         ],
         "summary": "当前本地用户修改自身口令",
-        "description": "响应字段为 actor；不重新返回 token。",
+        "description": "核对当前口令后修改，成功后结束本账号的全部会话。只能由本地账号登录的会话调用。",
         "x-access": "当前已登录账号",
         "x-idempotency": false,
         "responses": {
@@ -58854,6 +59690,16 @@
           },
           "204": {
             "description": "修改成功"
+          },
+          "403": {
+            "description": "LOCAL_ACCOUNT_REQUIRED：当前会话不是本地账号登录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -58875,7 +59721,7 @@
           "认证"
         ],
         "summary": "初始化 TOTP MFA 密钥",
-        "description": "响应字段为 actor；不重新返回 token。",
+        "description": "返回新的绑定密钥，只返回这一次。已经启用时拒绝，需先停用。只能由本地账号登录的会话调用。",
         "x-access": "当前已登录账号",
         "x-idempotency": false,
         "responses": {
@@ -58908,6 +59754,26 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "LOCAL_ACCOUNT_REQUIRED：当前会话不是本地账号登录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MFA_ALREADY_ENABLED：已经启用，需先停用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -58919,7 +59785,7 @@
           "认证"
         ],
         "summary": "校验动态码并启用 MFA",
-        "description": "响应字段为 actor；不重新返回 token。",
+        "description": "核对动态码后启用。只能由本地账号登录的会话调用。",
         "x-access": "当前已登录账号",
         "x-idempotency": false,
         "responses": {
@@ -58949,6 +59815,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "LOCAL_ACCOUNT_REQUIRED：当前会话不是本地账号登录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -58973,7 +59849,7 @@
           "认证"
         ],
         "summary": "关闭 MFA",
-        "description": "响应字段为 actor；不重新返回 token。",
+        "description": "核对当前口令和动态码后停用。只能由本地账号登录的会话调用。",
         "x-access": "当前已登录账号",
         "x-idempotency": false,
         "responses": {
@@ -59006,6 +59882,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "LOCAL_ACCOUNT_REQUIRED：当前会话不是本地账号登录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -59027,7 +59913,7 @@
           "认证"
         ],
         "summary": "列出本租户动态 OIDC 提供方配置",
-        "description": "返回本租户已部署的通知通道元信息与员工动态收件绑定，不暴露凭据。",
+        "description": "返回本租户保存的身份源，不含密钥原文。保存的身份源不会切换当前登录方式。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": false,
         "responses": {
@@ -59091,7 +59977,7 @@
           "认证"
         ],
         "summary": "新增或更新租户 OIDC 提供方配置",
-        "description": "管理员为本租户员工配置邮箱或企微收件绑定，立即生效且不修改已入队消息的冻结摘要。",
+        "description": "按标识新增或更新本租户保存的身份源。修改时不填密钥表示保留原密钥。保存后不会切换当前登录方式，当前登录只由部署配置决定。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": true,
         "parameters": [
@@ -59207,7 +60093,7 @@
           "认证"
         ],
         "summary": "删除租户 OIDC 提供方配置",
-        "description": "删除本租户内指定的动态收件绑定。",
+        "description": "删除本租户保存的身份源，不影响当前登录方式。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": false,
         "parameters": [
@@ -59222,24 +60108,8 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "成功",
-            "headers": {
-              "Cache-Control": {
-                "description": "禁止缓存",
-                "schema": {
-                  "type": "string",
-                  "const": "no-store"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationBindingDeleted"
-                }
-              }
-            }
+          "204": {
+            "description": "删除成功"
           },
           "400": {
             "description": "请求格式或幂等键无效",
@@ -59311,7 +60181,7 @@
           "运维"
         ],
         "summary": "查看审计事件留存归档状态",
-        "description": "返回本租户已部署的通知通道元信息与员工动态收件绑定，不暴露凭据。",
+        "description": "返回定时归档开关、默认保留天数、本租户已归档事件数和最近 20 次执行记录。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": false,
         "responses": {
@@ -59374,7 +60244,7 @@
           "运维"
         ],
         "summary": "手动触发租户超期审计分批归档",
-        "description": "管理员为本租户员工配置邮箱或企微收件绑定，立即生效且不修改已入队消息的冻结摘要。",
+        "description": "管理员对本租户分批归档超过保留期的审计事件，保留期为 30–3650 天。在审申请和预算复核引用的事件不归档；已归档事件仍按原权限出现在已办、申请审计、管理员检索、导出和统计中。",
         "x-access": "需要 ADMIN 角色",
         "x-idempotency": true,
         "parameters": [
@@ -59974,7 +60844,7 @@
           "采购付款"
         ],
         "summary": "下载已批准采购付款不可变电子归档 ZIP",
-        "description": "逐原件复核 SHA-256 后提供 ZIP；包含原存 manifest.json、manifest.sha256 和 originals/ 下原始字节。封存后的财务争议不改写历史档案；下载权限每次重新检查。",
+        "description": "按已批准轮次生成 ZIP，包含 manifest.json、procurement-payment.json、voucher-draft.json 和 sha256sums.txt，可离线核对。不包含发票原件。每次下载重新检查读取权限。",
         "x-access": "本人或本轮所有字段原样可读的参与者；管理员不绕过敏感字段",
         "x-idempotency": false,
         "responses": {
@@ -60112,7 +60982,7 @@
           "采购付款"
         ],
         "summary": "财务撤销尚未付款授权的已批准采购付款",
-        "description": "本人作废尚未批准且不在审批中的申请，原占用同事务释放；历史依据和修订保留。",
+        "description": "财务角色撤销已批准但尚未发起付款授权的申请，须填写原因；原应付占用同事务释放，释放失败则整体回滚。批准轮次、修订和审计保留；已发起付款授权（含已退役的授权）时拒绝。",
         "x-access": "FINANCE",
         "x-idempotency": true,
         "responses": {
@@ -60251,6 +61121,208 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/RevokeProcurementRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/local/account": {
+      "get": {
+        "operationId": "getOwnLocalAccount",
+        "tags": [
+          "认证"
+        ],
+        "summary": "查看本人的本地账号",
+        "description": "local 为 false 表示当前会话不是本地账号登录，此时没有 account。不含口令和多因素密钥。",
+        "x-access": "当前已登录账号",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "headers": {
+              "Cache-Control": {
+                "description": "禁止缓存",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnLocalAccount"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/operations/access-status": {
+      "get": {
+        "operationId": "getAccessStatus",
+        "tags": [
+          "运维"
+        ],
+        "summary": "查看企业接入状态",
+        "description": "汇总本地账号、多因素认证、企业登录、审计归档、模型和通知渠道的状态。只读取配置和已有记录，不登录、不调用模型、不发送消息。不含密钥、完整地址和人员。",
+        "x-access": "需要 ADMIN 角色",
+        "x-idempotency": false,
+        "responses": {
+          "200": {
+            "description": "成功",
+            "headers": {
+              "Cache-Control": {
+                "description": "禁止缓存",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessStatusReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "需要管理员角色",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/operations/audit/retention/preview": {
+      "get": {
+        "operationId": "previewAuditRetention",
+        "tags": [
+          "运维"
+        ],
+        "summary": "预览归档影响",
+        "description": "按与实际归档相同的条件统计可归档数量，不修改数据。",
+        "x-access": "需要 ADMIN 角色",
+        "x-idempotency": false,
+        "parameters": [
+          {
+            "name": "retentionDays",
+            "in": "query",
+            "required": false,
+            "description": "保留天数，不填时使用默认值",
+            "schema": {
+              "type": "integer",
+              "minimum": 30,
+              "maximum": 3650
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "headers": {
+              "Cache-Control": {
+                "description": "禁止缓存",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditRetentionPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "需要管理员角色",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未列出的 HTTP 或基础设施错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "保留天数超出范围",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }
@@ -65298,12 +66370,123 @@
             "items": {
               "$ref": "#/components/schemas/BranchDiagnostic"
             }
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DefinitionHealthFinding"
+            }
+          },
+          "branchSamples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DefinitionBranchSample"
+            }
           }
         },
         "required": [
           "errors",
-          "branchDiagnostics"
+          "branchDiagnostics",
+          "findings",
+          "branchSamples"
         ]
+      },
+      "DefinitionHealthFinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "level",
+          "rule",
+          "relatedIds",
+          "missingValue"
+        ],
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "BLOCKING",
+              "WARNING",
+              "UNVERIFIED"
+            ]
+          },
+          "rule": {
+            "type": "string",
+            "description": "稳定的规则编号，与 errors 中的错误码一致"
+          },
+          "targetId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "关联的节点或连线"
+          },
+          "fieldKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "关联的表单字段"
+          },
+          "relatedIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "相关的节点、连线或字段标识"
+          },
+          "sampleValue": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "触发条件的精确示例值"
+          },
+          "missingValue": {
+            "type": "boolean",
+            "description": "触发条件为字段未填写"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "语法错误的字符位置、风险规则标识等补充信息"
+          }
+        }
+      },
+      "DefinitionBranchSample": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "gatewayId",
+          "field",
+          "missingValue"
+        ],
+        "properties": {
+          "gatewayId": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "精确数值，未填写时不返回"
+          },
+          "missingValue": {
+            "type": "boolean"
+          },
+          "edgeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "实际进入的连线；没有分支可走时不返回"
+          }
+        }
       },
       "PublishRequest": {
         "type": "object",
@@ -67431,6 +68614,183 @@
           "waitingSeconds"
         ]
       },
+      "ApprovalDiagnosisItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "kind",
+          "reason",
+          "applicationId",
+          "businessNo",
+          "title",
+          "processKey",
+          "definitionVersion",
+          "roundNo",
+          "approvers",
+          "approverCount",
+          "since",
+          "actions"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "同一诊断项目的稳定标识，用于跨页去重"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "NO_APPROVER",
+              "OVERDUE",
+              "STATE_MISMATCH",
+              "UNVERIFIED",
+              "WAITING"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "ASSIGNEE_INELIGIBLE",
+              "NO_CANDIDATE",
+              "CANDIDATES_INELIGIBLE",
+              "RESPONSIBILITY_EXCLUDED",
+              "TASK_OVERDUE",
+              "ROUND_MISSING",
+              "ROUND_ENDED",
+              "INSTANCE_MISSING",
+              "INSTANCE_MISBOUND",
+              "PARENT_ENDED",
+              "CHILDREN_ENDED",
+              "TIMER_FAILED",
+              "SERVICE_REJECTED",
+              "DIRECTORY_UNRESOLVED",
+              "PROXY_MAY_ACT",
+              "SERVICE_UNKNOWN",
+              "NO_KNOWN_ACTIVITY",
+              "EVIDENCE_UNREADABLE",
+              "PAUSED",
+              "TIMER",
+              "EVENT",
+              "SERVICE_TASK",
+              "CHILD_PROCESS"
+            ]
+          },
+          "applicationId": {
+            "type": "string",
+            "description": "申请编号",
+            "format": "uuid"
+          },
+          "businessNo": {
+            "type": "string",
+            "description": "业务单号"
+          },
+          "title": {
+            "type": "string",
+            "description": "申请标题"
+          },
+          "processKey": {
+            "type": "string",
+            "description": "流程标识"
+          },
+          "definitionVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "roundNo": {
+            "type": "integer"
+          },
+          "nodeId": {
+            "type": "string",
+            "description": "所在节点；申请级问题不返回"
+          },
+          "nodeName": {
+            "type": "string",
+            "description": "节点名称"
+          },
+          "taskId": {
+            "type": "string",
+            "description": "人工任务编号；等待类项目不返回"
+          },
+          "assignee": {
+            "type": "string",
+            "description": "当前办理人"
+          },
+          "approvers": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string"
+            },
+            "description": "实际可办理人员，最多列出 10 人"
+          },
+          "approverCount": {
+            "type": "integer",
+            "description": "实际可办理总人数"
+          },
+          "since": {
+            "type": "string",
+            "description": "任务或等待的开始时间；申请级问题为本轮提交时间",
+            "format": "date-time"
+          },
+          "dueAt": {
+            "type": "string",
+            "description": "已记录的期限或定时到达时间",
+            "format": "date-time"
+          },
+          "relatedApplicationId": {
+            "type": "string",
+            "description": "相关父申请或子申请",
+            "format": "uuid"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "REASSIGN",
+                "URGE",
+                "INSTANCE_CONTROL"
+              ]
+            },
+            "description": "现有处理入口，不代表已授权"
+          },
+          "nextUrgeAt": {
+            "type": "string",
+            "description": "催办间隔未到时，可再次催办的时间",
+            "format": "date-time"
+          }
+        }
+      },
+      "ApprovalDiagnosisPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "observedAt",
+          "items",
+          "scannedApplications"
+        ],
+        "properties": {
+          "observedAt": {
+            "type": "string",
+            "description": "全部事实的核对时间",
+            "format": "date-time"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalDiagnosisItem"
+            }
+          },
+          "scannedApplications": {
+            "type": "integer",
+            "description": "本次检查的在审申请数"
+          },
+          "nextCursor": {
+            "type": "string",
+            "description": "继续检查的位置；不返回表示已检查完"
+          }
+        }
+      },
       "OperationsReport": {
         "type": "object",
         "properties": {
@@ -69376,7 +70736,8 @@
       "AuthOptions": {
         "type": "object",
         "required": [
-          "mode"
+          "mode",
+          "localLogin"
         ],
         "properties": {
           "mode": {
@@ -69410,6 +70771,10 @@
           "sessionRefreshUrl": {
             "type": "string",
             "description": "可选同源续期 POST 入口，仅部署启用会话续期时返回"
+          },
+          "localLogin": {
+            "type": "boolean",
+            "description": "是否可以使用本地账号登录：没有启用企业登录，且至少有一个在用的本地账号。不说明账号属于哪个租户。"
           }
         }
       },
@@ -81794,7 +83159,8 @@
               "REJECTED",
               "RETURNED",
               "WITHDRAWN",
-              "CANCELLED"
+              "CANCELLED",
+              "REVOKED"
             ]
           },
           "applicationVersion": {
@@ -81881,7 +83247,8 @@
               "REJECTED",
               "RETURNED",
               "WITHDRAWN",
-              "CANCELLED"
+              "CANCELLED",
+              "REVOKED"
             ]
           }
         },
@@ -82724,7 +84091,8 @@
           "authorize",
           "query",
           "retry",
-          "retire"
+          "retire",
+          "revoke"
         ],
         "properties": {
           "review": {
@@ -82741,6 +84109,10 @@
           },
           "retire": {
             "type": "boolean"
+          },
+          "revoke": {
+            "type": "boolean",
+            "description": "当前账号是否可以撤销这次批准；出现过任何付款授权后为 false。实际撤销时重新核对。"
           }
         }
       },
@@ -104738,6 +106110,32 @@
                 "type": "null"
               }
             ]
+          },
+          "reasoningTokens": {
+            "description": "推理总量；提供者未给出明细或为旧记录时为 null，不按零处理。",
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoningOutsideOutput": {
+            "description": "推理量中未计入 outputTokens 的部分，totalTokens 等于输入、输出与此项之和；旧记录为 null。",
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -104756,7 +106154,9 @@
           "usageStatus",
           "inputTokens",
           "outputTokens",
-          "totalTokens"
+          "totalTokens",
+          "reasoningTokens",
+          "reasoningOutsideOutput"
         ],
         "additionalProperties": false
       },
@@ -105962,7 +107362,8 @@
           "taskId",
           "applicationVersion",
           "formSchema",
-          "values"
+          "values",
+          "conditional"
         ],
         "properties": {
           "taskId": {
@@ -105975,6 +107376,10 @@
           },
           "formSchema": {
             "$ref": "#/components/schemas/FormSchema"
+          },
+          "conditional": {
+            "type": "boolean",
+            "description": "部分授权字段是否适用取决于内容；为 true 时，修改后应重新预览。"
           },
           "values": {
             "type": "object",
@@ -106036,10 +107441,12 @@
         "required": [
           "id",
           "roundNo",
+          "nodeId",
           "nodeName",
           "actor",
           "changedAt",
           "formSchema",
+          "linkedFields",
           "before",
           "after"
         ],
@@ -106051,6 +107458,9 @@
           "roundNo": {
             "type": "integer",
             "minimum": 1
+          },
+          "nodeId": {
+            "type": "string"
           },
           "nodeName": {
             "type": [
@@ -106067,6 +107477,13 @@
           },
           "formSchema": {
             "$ref": "#/components/schemas/FormSchema"
+          },
+          "linkedFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "本次随填写自动计算的可见字段"
           },
           "before": {
             "type": "object",
@@ -106876,6 +108293,1288 @@
             "maxLength": 2000
           }
         }
+      },
+      "FinanceConsistencyItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "kind",
+          "reason",
+          "source",
+          "businessId",
+          "applicationId",
+          "businessNo",
+          "title",
+          "applicationStatus",
+          "roundNo",
+          "reservedRoundNo",
+          "stage",
+          "operationId",
+          "operationStatus",
+          "since",
+          "attentionAt",
+          "overdue"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "MISMATCH",
+              "UNKNOWN_RESULT",
+              "ACTION_REQUIRED",
+              "PROCESSING",
+              "WAITING_AUTHORIZATION"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "RESERVATION_NOT_RELEASED",
+              "RESERVATION_ROUND_MISMATCH",
+              "RESERVATION_BINDING_MISMATCH",
+              "RESERVATION_MISSING",
+              "AUTHORIZED_AFTER_STOP",
+              "EXTERNAL_CONFLICT",
+              "RESULT_UNKNOWN",
+              "RESULT_NOT_FOUND",
+              "ATTEMPT_ENDED",
+              "PAYMENT_REVERSED",
+              "EXTERNAL_PROCESSING",
+              "AWAITING_CASHIER",
+              "AWAITING_SETTLEMENT",
+              "AWAITING_LOCAL_COMPLETION",
+              "AUTHORIZATION_PENDING"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "PROCUREMENT_PAYMENT",
+              "EXPENSE"
+            ]
+          },
+          "businessId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "applicationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "businessNo": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "applicationStatus": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "IN_APPROVAL",
+              "RETURNED",
+              "WITHDRAWN",
+              "REJECTED",
+              "APPROVED",
+              "REVOKED",
+              "CANCELLED"
+            ]
+          },
+          "roundNo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "当前提交轮次"
+          },
+          "reservedRoundNo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "未结束占用所属轮次，仅占用类结论返回"
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "HOLD",
+              "PAYMENT",
+              "SETTLEMENT",
+              null
+            ],
+            "description": "当前结论所依据的外部阶段"
+          },
+          "operationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "原授权、核销或占用编号",
+            "format": "uuid"
+          },
+          "operationStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "原操作已保存的状态"
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "当前事实的开始时间",
+            "format": "date-time"
+          },
+          "attentionAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "超过该时间仍未变化时提醒，确认不一致不设时限",
+            "format": "date-time"
+          },
+          "overdue": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FinanceConsistencyResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "observedAt",
+          "from",
+          "to",
+          "attentionAfterSeconds",
+          "incomplete",
+          "items"
+        ],
+        "properties": {
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "attentionAfterSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "部署配置的提醒时限"
+          },
+          "incomplete": {
+            "type": "boolean",
+            "description": "true 表示有单据的数据无法读取而没有列出"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinanceConsistencyItem"
+            }
+          }
+        }
+      },
+      "AgentRunStatistics": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runs",
+          "succeeded",
+          "failed",
+          "unfinished",
+          "successRatePercent",
+          "failures",
+          "executionP95Millis",
+          "executionSamples",
+          "queueP95Millis",
+          "queueSamples",
+          "reportedRuns",
+          "notReportedRuns",
+          "invalidUsageRuns",
+          "inputTokens",
+          "outputTokens",
+          "totalTokens",
+          "reasoningTokens",
+          "reasoningKnownRuns"
+        ],
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "succeeded": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "模型输出通过格式检查，不代表业务采纳"
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unfinished": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "没有最终观测，可能仍在执行或记录中断；不计入成功率、耗时和用量"
+          },
+          "successRatePercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "成功数除以已结束的运行；没有样本时为 null"
+          },
+          "failures": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "按失败分类计数"
+          },
+          "executionP95Millis": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "最近秩 P95"
+          },
+          "executionSamples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "queueP95Millis": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "queueSamples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reportedRuns": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "服务商返回了可用用量的运行"
+          },
+          "notReportedRuns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "invalidUsageRuns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inputTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "只合计已返回的用量"
+          },
+          "outputTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "totalTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "reasoningTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "只合计有推理明细的运行"
+          },
+          "reasoningKnownRuns": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "AgentReviewStatistics": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "reviewed",
+          "adopted",
+          "dismissed",
+          "awaitingReview",
+          "adoptionRatePercent",
+          "comparedRuns",
+          "modifiedRuns",
+          "modificationRatePercent",
+          "confirmedFields",
+          "unchangedFields",
+          "fieldAgreementPercent"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "SUMMARY",
+              "DRAFT",
+              "INVOICE",
+              "EXPENSE_DRAFT",
+              "PRECHECK_EXPLANATION",
+              "EXPENSE_RISK",
+              "HANDLING"
+            ]
+          },
+          "reviewed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "adopted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "dismissed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "awaitingReview": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "adoptionRatePercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "采纳数除以已复核数"
+          },
+          "comparedRuns": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "保存了人工最终内容、可以与模型原文比较的运行"
+          },
+          "modifiedRuns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modificationRatePercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "采纳前修改过的比例"
+          },
+          "confirmedFields": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "人工勾选采用的字段"
+          },
+          "unchangedFields": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fieldAgreementPercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "采用字段中没有修改的比例，不是字段准确率"
+          }
+        }
+      },
+      "AgentInsightsReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generatedAt",
+          "from",
+          "to",
+          "timeZone",
+          "kind",
+          "providerId",
+          "modelVersion",
+          "total",
+          "groups",
+          "models",
+          "unattributedRuns",
+          "priceStatus",
+          "costs",
+          "unpriced",
+          "reviews"
+        ],
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "timeZone": {
+            "type": "string",
+            "const": "UTC"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "SUMMARY",
+              "DRAFT",
+              "INVOICE",
+              "EXPENSE_DRAFT",
+              "PRECHECK_EXPLANATION",
+              "EXPENSE_RISK",
+              "HANDLING",
+              null
+            ]
+          },
+          "providerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "modelVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "$ref": "#/components/schemas/AgentRunStatistics"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "providerId",
+                "modelVersion",
+                "statistics"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "SUMMARY",
+                    "DRAFT",
+                    "INVOICE",
+                    "EXPENSE_DRAFT",
+                    "PRECHECK_EXPLANATION",
+                    "EXPENSE_RISK",
+                    "HANDLING"
+                  ]
+                },
+                "providerId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "服务商没有返回时为 null"
+                },
+                "modelVersion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "statistics": {
+                  "$ref": "#/components/schemas/AgentRunStatistics"
+                }
+              }
+            }
+          },
+          "models": {
+            "type": "array",
+            "description": "范围内出现过的模型，不受模型筛选影响",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "providerId",
+                "modelVersion"
+              ],
+              "properties": {
+                "providerId": {
+                  "type": "string"
+                },
+                "modelVersion": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "unattributedRuns": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "范围内没有返回模型的运行"
+          },
+          "priceStatus": {
+            "type": "string",
+            "enum": [
+              "NOT_CONFIGURED",
+              "AVAILABLE",
+              "INVALID"
+            ]
+          },
+          "costs": {
+            "type": "array",
+            "description": "按模型、价格版本和币种分别合计，不同币种不相加",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "providerId",
+                "modelVersion",
+                "priceVersion",
+                "currency",
+                "runs",
+                "amount"
+              ],
+              "properties": {
+                "providerId": {
+                  "type": "string"
+                },
+                "modelVersion": {
+                  "type": "string"
+                },
+                "priceVersion": {
+                  "type": "string"
+                },
+                "currency": {
+                  "type": "string"
+                },
+                "runs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "amount": {
+                  "type": "string",
+                  "description": "十进制估算金额，不是账单"
+                }
+              }
+            }
+          },
+          "unpriced": {
+            "type": "object",
+            "description": "已结束但不能估算成本的运行，按原因计数",
+            "propertyNames": {
+              "enum": [
+                "USAGE_NOT_REPORTED",
+                "USAGE_INVALID",
+                "USAGE_TOTAL_UNEXPLAINED",
+                "PRICEBOOK_MISSING",
+                "PRICE_NOT_FOUND",
+                "REASONING_PRICE_MISSING"
+              ]
+            },
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentReviewStatistics"
+            }
+          }
+        }
+      },
+      "OwnLocalAccount": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "local"
+        ],
+        "properties": {
+          "local": {
+            "type": "boolean"
+          },
+          "account": {
+            "$ref": "#/components/schemas/LocalUserView"
+          }
+        }
+      },
+      "AuditRetentionPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "retentionDays",
+          "cutoffAt",
+          "eligibleCount",
+          "more"
+        ],
+        "properties": {
+          "retentionDays": {
+            "type": "integer"
+          },
+          "cutoffAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "eligibleCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "本次最多归档的数量，不超过单次上限"
+          },
+          "more": {
+            "type": "boolean",
+            "description": "超过单次上限，需要分几次执行"
+          }
+        }
+      },
+      "AccessTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "purpose",
+          "providerId",
+          "model",
+          "host"
+        ],
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "description": "用途标识，default 为全局配置"
+          },
+          "providerId": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string",
+            "description": "只含主机名"
+          }
+        }
+      },
+      "AccessStatusItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "capability",
+          "state",
+          "lastSucceededAt",
+          "lastFailedAt",
+          "message",
+          "targets"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "enum": [
+              "LOCAL_LOGIN",
+              "SECOND_FACTOR",
+              "ENTERPRISE_LOGIN",
+              "AUDIT_RETENTION",
+              "MODEL",
+              "EMAIL",
+              "ENTERPRISE_IM"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "NOT_CONFIGURED",
+              "SAVED",
+              "RUNNING",
+              "VERIFIED",
+              "FAILED"
+            ],
+            "description": "未配置；已保存但没有在运行；运行中但没有真实结果；最近一次真实结果成功；最近一次真实结果失败或配置无效"
+          },
+          "lastSucceededAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastFailedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "message": {
+            "type": "string"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessTarget"
+            }
+          }
+        }
+      },
+      "AccessStatusReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "checkedAt",
+          "activeIssuer",
+          "activeClientId",
+          "savedProviders",
+          "items"
+        ],
+        "properties": {
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "activeIssuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "当前登录实际使用的企业身份源；没有启用企业登录时为 null"
+          },
+          "activeClientId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "savedProviders": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessStatusItem"
+            }
+          }
+        }
+      },
+      "ApprovalRoundSpan": {
+        "type": "object",
+        "properties": {
+          "rounds": {
+            "description": "轮次数，等于样本与其余各类之和",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "samples": {
+            "description": "已批准且时刻有效的轮次，分位数的样本量",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p50Seconds": {
+            "description": "最近秩 P50，没有样本时省略",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p90Seconds": {
+            "description": "最近秩 P90，没有样本时省略",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "returned": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "rejected": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "terminated": {
+            "description": "撤回、终止或作废",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "inApproval": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "invalidTiming": {
+            "description": "已批准但完成时刻缺失或早于提交",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "rounds",
+          "samples",
+          "returned",
+          "rejected",
+          "terminated",
+          "inApproval",
+          "invalidTiming"
+        ]
+      },
+      "ApprovalVersionSpan": {
+        "type": "object",
+        "properties": {
+          "processKey": {
+            "type": "string"
+          },
+          "definitionVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "span": {
+            "$ref": "#/components/schemas/ApprovalRoundSpan"
+          }
+        },
+        "required": [
+          "processKey",
+          "definitionVersion",
+          "span"
+        ]
+      },
+      "ApprovalOrganizationSpan": {
+        "type": "object",
+        "properties": {
+          "legalEntityName": {
+            "type": "string",
+            "description": "提交时冻结的法人名称，未记录时省略"
+          },
+          "departmentName": {
+            "type": "string",
+            "description": "提交时冻结的部门名称，未记录时省略"
+          },
+          "span": {
+            "$ref": "#/components/schemas/ApprovalRoundSpan"
+          }
+        },
+        "required": [
+          "span"
+        ]
+      },
+      "ApprovalRoundNumberSpan": {
+        "type": "object",
+        "properties": {
+          "roundNo": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "andAbove": {
+            "type": "boolean",
+            "description": "true 表示包含之后的全部轮次"
+          },
+          "span": {
+            "$ref": "#/components/schemas/ApprovalRoundSpan"
+          }
+        },
+        "required": [
+          "roundNo",
+          "andAbove",
+          "span"
+        ]
+      },
+      "ApprovalNodeSpan": {
+        "type": "object",
+        "properties": {
+          "processKey": {
+            "type": "string"
+          },
+          "definitionVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "nodeName": {
+            "type": "string"
+          },
+          "visits": {
+            "description": "办理次数，等于样本与其余各类之和",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "applications": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "repeatVisits": {
+            "description": "同一申请再次办理该节点的次数",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "samples": {
+            "description": "有办理结论且时刻有效的次数",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p50Seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p90Seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "unfinished": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "terminated": {
+            "description": "撤回、终止或其他分支结束",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "unrecorded": {
+            "description": "已结束但缺少办理审计",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "invalidTiming": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "processKey",
+          "definitionVersion",
+          "nodeId",
+          "visits",
+          "applications",
+          "repeatVisits",
+          "samples",
+          "unfinished",
+          "terminated",
+          "unrecorded",
+          "invalidTiming"
+        ]
+      },
+      "ApprovalWaitingNode": {
+        "type": "object",
+        "properties": {
+          "processKey": {
+            "type": "string"
+          },
+          "definitionVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "nodeName": {
+            "type": "string"
+          },
+          "approvals": {
+            "description": "等待该节点结论的申请数，会签一次只计一份",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "tasks": {
+            "description": "尚未办理的待办数",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p50Seconds": {
+            "description": "已等待时长",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p90Seconds": {
+            "description": "已等待时长",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "oldestStartedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "oldestSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "processKey",
+          "definitionVersion",
+          "nodeId",
+          "approvals",
+          "tasks",
+          "p50Seconds",
+          "p90Seconds",
+          "oldestStartedAt",
+          "oldestSeconds"
+        ]
+      },
+      "ApprovalBacklog": {
+        "type": "object",
+        "properties": {
+          "approvals": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "tasks": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "pausedApprovals": {
+            "description": "已暂停，不计等待时长",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalWaitingNode"
+            },
+            "maxItems": 50
+          },
+          "moreNodes": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "approvals",
+          "tasks",
+          "pausedApprovals",
+          "nodes",
+          "moreNodes"
+        ]
+      },
+      "ApprovalEfficiencyReport": {
+        "type": "object",
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "timeZone": {
+            "type": "string",
+            "const": "UTC"
+          },
+          "processKey": {
+            "type": "string"
+          },
+          "definitionVersion": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "organization": {
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ApprovalRoundSpan"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalVersionSpan"
+            },
+            "maxItems": 50
+          },
+          "moreVersions": {
+            "type": "boolean"
+          },
+          "organizations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalOrganizationSpan"
+            },
+            "maxItems": 50
+          },
+          "moreOrganizations": {
+            "type": "boolean"
+          },
+          "roundNumbers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRoundNumberSpan"
+            },
+            "maxItems": 3
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalNodeSpan"
+            },
+            "maxItems": 50
+          },
+          "moreNodes": {
+            "type": "boolean"
+          },
+          "unverifiedRounds": {
+            "description": "对不上流程历史、未计入节点统计的轮次",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "unrecordedHistoricalRounds": {
+            "description": "没有提交快照的历史轮次；不受日期和组织筛选影响",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "backlog": {
+            "$ref": "#/components/schemas/ApprovalBacklog"
+          }
+        },
+        "required": [
+          "generatedAt",
+          "from",
+          "to",
+          "timeZone",
+          "processKey",
+          "organization",
+          "total",
+          "versions",
+          "moreVersions",
+          "organizations",
+          "moreOrganizations",
+          "roundNumbers",
+          "nodes",
+          "moreNodes",
+          "unverifiedRounds",
+          "unrecordedHistoricalRounds",
+          "backlog"
+        ]
+      },
+      "ApprovalWaitingItem": {
+        "type": "object",
+        "properties": {
+          "applicationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "businessNo": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "roundNo": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "waitingSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "openTasks": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "applicationId",
+          "businessNo",
+          "title",
+          "roundNo",
+          "startedAt",
+          "waitingSeconds",
+          "openTasks"
+        ]
+      },
+      "ApprovalWaitingPage": {
+        "type": "object",
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalWaitingItem"
+            },
+            "maxItems": 20
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "generatedAt",
+          "items",
+          "more"
+        ]
       }
     }
   }

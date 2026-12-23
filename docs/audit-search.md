@@ -4,7 +4,7 @@
 
 ## 职责与授权
 
-调用链：`AuditSearch.vue → api.searchAudit → AuditSearchController → AuditSearchPort → JdbcAuditSearchAdapter → audit_event / approval_application`。
+调用链：`AuditSearch.vue → api.searchAudit → AuditSearchController → AuditSearchPort → JdbcAuditSearchAdapter → audit_event_history / approval_application`。
 
 - 入口校验 ADMIN 角色、筛选白名单和游标上下文；租户只能取自认证主体。PROCESS_ADMIN 和普通账号不可跨申请检索审计。
 - 领域模块仅声明只读查询端口与摘要，不引入新的审批状态或引擎判断；JDBC 适配器负责数据库投影和索引查询。
@@ -35,6 +35,32 @@
 增加 `(tenant_id, occurred_at DESC, id DESC)` 索引。仅对 actor_id 为空、同租户关联存在且正文中的 applicationId/action 与索引事实一致的 Application / Task 事件补齐明确操作人。Application 还须核对聚合标识。拒绝未知动作、错误正文、缺失、空白、超长或含控制字符的账号。
 
 不改写原审计正文、事件 ID、时间、动作、申请关联和已有操作人，不修改旧迁移。无法核对的历史记录仍保留，操作人筛选可能不命中这些记录。
+
+## 审计留存归档
+
+归档把超过保留期的事件从 `audit_event` 搬到 `audit_event_archive`，只改变存放位置，不改变谁能看到什么。定时归档默认关闭（`agentflow.audit.retention-enabled=false`），保留期 `agentflow.audit.retention-days` 默认 365 天，范围 30–3650；管理员可用 `POST /api/v1/operations/audit/retention/run` 对本租户手动执行。
+
+**留在热表的事件**：申请仍为 `IN_APPROVAL` 的全部事件，以及费用预算复核外键引用的事件。申请办结后，这些事件在下一次归档时才搬走。
+
+**读取范围**：
+
+| 用途 | 读取 | 原因 |
+| --- | --- | --- |
+| 已办记录、参与人读取资格、评论选人、参与申请检索 | `audit_event_history` | 历史办理事实决定可见性，不能随归档消失 |
+| 申请审计与时间线、管理员审计检索及导出 | `audit_event_history` | 查询完整历史，按 `occurred_at, id` 稳定分页 |
+| 运营统计中的任务决定、首轮撤销记录核对 | `audit_event_history` | 缺少事件会误报“未记录决定” |
+| 催办冷却 | `audit_event` | 只看在审申请的近期事件，这些事件不会归档 |
+| 预算复核决定依据 | `audit_event` | 外键保证事件留在热表 |
+
+`audit_event_history` 是两张表的 `UNION ALL` 视图。租户、操作人、动作和申请条件与原来相同，不增加任何人的可见范围。升级前已在归档表中的事件升级后自动恢复参与查询。
+
+每批最多 500 条、单次最多 200 批。一批在同一事务内先写归档表再删热表，失败时整批回滚，事件仍在热表，重新执行即可。批次用 `FOR UPDATE SKIP LOCKED` 锁定，手动、定时和多实例同时执行时各自处理不同的行。
+
+### V142 升级与回退
+
+V142 创建上述视图，为归档表补齐与热表相同的四个读取索引，并删除被新索引覆盖的 `idx_audit_archive_tenant_time`。不移动也不改写任何事件。归档表很大时建索引会占用升级时间，应安排在维护窗口。
+
+数据库迁移后旧程序不能直接启动，应向前修复，或按生产恢复流程整体恢复升级前备份。任何情况下都不能通过删除 `audit_event_archive` 回退，其中的事件在热表已不存在。
 
 ## 验证
 

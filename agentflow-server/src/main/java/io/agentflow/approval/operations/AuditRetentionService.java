@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Timestamp;
@@ -26,7 +27,7 @@ import java.util.UUID;
 
 /**
  * 审计事件分批留存归档治理服务：每批使用独立短事务将超期热表审计原子搬迁至 audit_event_archive，
- * 既避免大事务锁表，又不销毁原始审计事实。
+ * 既避免大事务锁表，又不销毁原始审计事实。在审申请的事件留在热表；已归档事件通过 audit_event_history 继续参与历史查询。
  * @author owlzhangfq@gmail.com
  */
 @Service
@@ -36,6 +37,7 @@ public class AuditRetentionService {
     static final int MAX_RETENTION_DAYS = 3650;
     static final int BATCH_SIZE = 500;
     private static final int MAX_BATCHES_PER_RUN = 200;
+    private static final int MAX_ROWS_PER_RUN = BATCH_SIZE * MAX_BATCHES_PER_RUN;
 
     private final AuditRetentionMapper mapper;
     private final TransactionTemplate transaction;
@@ -92,14 +94,29 @@ public class AuditRetentionService {
         return new RetentionStatus(retentionEnabled, defaultRetentionDays, archivedTotal, runs);
     }
 
-    /** 管理员在本租户范围手动执行一次分批归档，不允许指定少于 30 天的保留期。 */
-    public RunRecord runForTenant(Actor admin, Integer retentionDaysOverride) {
+    /** 归档前查看影响，条件与实际归档相同；只读，不预留记录。 */
+    @Transactional(readOnly = true)
+    public Preview preview(Actor admin, Integer retentionDaysOverride) {
         admin.requireRole(SystemRole.ADMIN);
-        int days = retentionDaysOverride == null ? defaultRetentionDays : retentionDaysOverride;
+        int days = retentionDays(retentionDaysOverride);
+        Instant cutoff = Instant.now().truncatedTo(ChronoUnit.MICROS).minus(Duration.ofDays(days));
+        int count = mapper.countExpired(admin.tenantId(), Timestamp.from(cutoff), MAX_ROWS_PER_RUN + 1);
+        return new Preview(days, cutoff, Math.min(count, MAX_ROWS_PER_RUN), count > MAX_ROWS_PER_RUN);
+    }
+
+    private int retentionDays(Integer override) {
+        int days = override == null ? defaultRetentionDays : override;
         if (days < MIN_RETENTION_DAYS || days > MAX_RETENTION_DAYS) {
             throw new DomainException(ErrorCode.INVALID_AUDIT_QUERY,
                     "retentionDays must be between 30 and 3650");
         }
+        return days;
+    }
+
+    /** 管理员在本租户范围手动执行一次分批归档，不允许指定少于 30 天的保留期。 */
+    public RunRecord runForTenant(Actor admin, Integer retentionDaysOverride) {
+        admin.requireRole(SystemRole.ADMIN);
+        int days = retentionDays(retentionDaysOverride);
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         Instant cutoff = now.minus(Duration.ofDays(days));
         int moved = archiveBatches(admin.tenantId(), cutoff, now);
@@ -116,7 +133,7 @@ public class AuditRetentionService {
         return new RunRecord(runId, cutoff, moved, admin.userId(), now);
     }
 
-    /** 分批短事务将早于 cutoff 的审计记录从 audit_event 搬迁至 audit_event_archive。 */
+    /** 分批短事务将早于 cutoff 的审计记录从 audit_event 搬迁至 audit_event_archive；手动、定时和多实例同时运行时各自处理不同的行。 */
     public int archiveBatches(String tenantId, Instant cutoff, Instant archivedAt) {
         int total = 0;
         Timestamp cutoffTs = Timestamp.from(cutoff);
@@ -165,6 +182,12 @@ public class AuditRetentionService {
             int defaultRetentionDays,
             long archivedTotal,
             List<RunRecord> recentRuns) { }
+
+    /**
+     * 本次会归档的数量；more 表示超过单次上限，需要分几次执行。
+     * @author owlzhangfq@gmail.com
+     */
+    public record Preview(int retentionDays, Instant cutoffAt, int eligibleCount, boolean more) { }
 
     /**
      * 单次留存归档执行台账。

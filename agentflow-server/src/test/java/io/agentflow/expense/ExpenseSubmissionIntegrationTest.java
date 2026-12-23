@@ -1798,6 +1798,21 @@ class ExpenseSubmissionIntegrationTest {
     }
 
     @Test
+    void consistencyShowsApprovedExpensesWaitingForPaymentWithinTheReadableScope() throws Exception {
+        var report = paymentReport(); String path = "/api/v1/reports/finance-consistency";
+        java.util.function.Function<JsonNode, List<String>> reasons = body -> {
+            var found = new ArrayList<String>();
+            body.path("items").forEach(item -> { if (item.path("businessId").asText().equals(report.id().toString())) found.add(item.path("source").asText() + ":" + item.path("reason").asText()); });
+            return found;
+        };
+        assertThat(reasons.apply(ok(read(path, "finance"), 200))).containsExactly("EXPENSE:AUTHORIZATION_PENDING");
+        authorizePayment(report);
+        assertThat(reasons.apply(ok(read(path, "finance"), 200))).containsExactly("EXPENSE:AWAITING_CASHIER");
+        var admin = ok(read(path, "admin"), 200); assertThat(admin.toString()).doesNotContain(report.id().toString()); assertThat(admin.path("incomplete").asBoolean()).isFalse();
+        assertThat(read(path, "alice").getStatus()).isEqualTo(403);
+    }
+
+    @Test
     void paymentDueDateIsFrozenAcrossExecutionAndVisibleToAuthorizedReaders() throws Exception {
         var report = paymentReport(); String path = paymentPath(report); var input = new HashMap<>(authorizationInput(report));
         input.put("dueDate", "2026-10-01"); String key = UUID.randomUUID().toString();

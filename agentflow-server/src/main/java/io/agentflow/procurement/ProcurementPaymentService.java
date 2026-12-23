@@ -53,7 +53,7 @@ public class ProcurementPaymentService {
     }
 
     /** 旧审批人只能读取其有权查看的冻结轮次，不能读取退回后的补正草稿。 */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = DomainException.class)
     public View read(UUID id, Integer roundNo) {
         var payment = requests.find(actors.actor().tenantId(), id).orElseThrow(ProcurementPaymentService::notFound);
         var application = applications.get(payment.applicationId()); boolean owner = payment.employeeId().equals(actors.actor().userId());

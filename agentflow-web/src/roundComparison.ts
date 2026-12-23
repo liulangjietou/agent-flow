@@ -23,7 +23,7 @@ export function sameSubmittedValue(left: unknown, right: unknown): boolean {
 }
 
 /** 仅按各自轮次的表单解释显示值，所有输出作为纯文本渲染。 */
-function displayValue(present: boolean, value: unknown, field?: FormField): ComparisonValue {
+export function displayValue(present: boolean, value: unknown, field?: FormField): ComparisonValue {
   if (!present) return { present, text: '未提交该字段', type: '缺失' }
   if (value === null) return { present, text: '空值（null）', type: '空值' }
   if (value === '') return { present, text: '空文本', type: '文本' }

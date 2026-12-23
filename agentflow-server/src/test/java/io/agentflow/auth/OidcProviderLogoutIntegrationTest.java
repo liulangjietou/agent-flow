@@ -177,7 +177,6 @@ class OidcProviderLogoutIntegrationTest {
         settings.put("agentflow.auth.oidc.role-mappings.staff[0]", "EMPLOYEE");
         settings.put("agentflow.auth.oidc.allow-insecure-loopback", true);
         settings.put("agentflow.web.allowed-origin", HOME.substring(0, HOME.length() - 1));
-        settings.put("logging.level.root", "WARN");
         return (ServletWebServerApplicationContext) new SpringApplicationBuilder(AgentflowApplication.class).run(
                 settings.entrySet().stream().map(e -> "--" + e.getKey() + "=" + e.getValue()).toArray(String[]::new));
     }

@@ -41,7 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "agentflow.auth.oidc.client-id=platform", "agentflow.auth.oidc.client-secret=fixture-secret",
         "agentflow.auth.oidc.tenant-claim=tenant", "agentflow.auth.oidc.roles-claim=roles",
         "agentflow.auth.oidc.tenant-mappings.external=tenant-a", "agentflow.auth.oidc.tenant-mappings.external-b=tenant-b",
-        "agentflow.auth.oidc.role-mappings.staff[0]=EMPLOYEE", "agentflow.auth.oidc.allow-insecure-loopback=true",
+        "agentflow.auth.oidc.role-mappings.staff[0]=EMPLOYEE", "agentflow.auth.oidc.role-mappings.admins[0]=ADMIN", "agentflow.auth.oidc.allow-insecure-loopback=true",
         "agentflow.web.allowed-origin=http://localhost", "agentflow.finance-gateway.enabled=true",
         "agentflow.finance-gateway.tenants.demo.endpoint=http://127.0.0.1:12345/finance",
         "agentflow.finance-gateway.tenants.demo.allow-unauthenticated-loopback=true",
@@ -116,6 +116,21 @@ class OidcAuthenticationIntegrationTest {
         mvc.perform(get(path)).andExpect(status().isUnauthorized());
         mvc.perform(post(path + "/" + java.util.UUID.randomUUID() + "/retry").contentType("application/json").content("{}"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("code").value("CSRF_INVALID"));
+    }
+
+    @Test
+    void enterpriseSessionVerifiesOnlyTheDeployedProviderAndHidesTheLocalEntry() throws Exception {
+        var previous = provider.roles; provider.roles = java.util.List.of("admins");
+        try {
+            MockHttpSession session = complete(authorize());
+            assertThat(options(session).path("localLogin").asBoolean()).isFalse();
+            var report = json.read(mvc.perform(get("/api/v1/operations/access-status").session(session)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8), JsonNode.class);
+            assertThat(report.path("activeIssuer").asText()).isEqualTo(provider.issuer());
+            for (var item : report.path("items")) if (item.path("capability").asText().equals("ENTERPRISE_LOGIN")) {
+                assertThat(item.path("state").asText()).isEqualTo("VERIFIED"); assertThat(item.path("lastSucceededAt").isNull()).isFalse();
+            }
+            mvc.perform(get("/api/v1/auth/local/account").session(session)).andExpect(status().isOk()).andExpect(jsonPath("local").value(false));
+        } finally { provider.roles = previous; }
     }
 
     @Test
