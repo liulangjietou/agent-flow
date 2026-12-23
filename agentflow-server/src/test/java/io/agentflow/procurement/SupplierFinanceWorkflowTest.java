@@ -5,6 +5,7 @@ import io.agentflow.finance.FinanceResult;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.net.httpserver.HttpServer;
 import io.agentflow.approval.model.Application;
+import io.agentflow.approval.model.ApplicationStatus;
 import io.agentflow.approval.repository.ApplicationRepository;
 import io.agentflow.auth.AuthService;
 import io.agentflow.common.Actor;
@@ -627,6 +628,37 @@ class SupplierFinanceWorkflowTest {
         UUID replacement = UUID.fromString(ok(send(financePath(id) + "/authorizations", "finance", authorizeInput(id, view(id, "finance"))), 202).path("authorizationId").asText());
         assertThat(replacement).isNotEqualTo(original); assertThat(authorizations.find("demo", original)).isPresent(); assertThat(holdService.claim("demo", original, Instant.now())).isNull();
         assertThat(reservations.active("demo", id)).isPresent(); assertThat(calls.keySet()).doesNotContain("supplier-payable-hold-command");
+    }
+
+    @Test void approvedPaymentCannotBeRevokedOnceAuthorizationHasStartedEvenAfterRetirement() throws Exception {
+        UUID id = approved(); queueAndRead(id);
+        UUID authorization = UUID.fromString(ok(send(financePath(id) + "/authorizations", "finance", authorizeInput(id, view(id, "finance"))), 202).path("authorizationId").asText());
+        okError(send(path(id) + "/revoke", "finance", revokeInput(id)), 409, "SUPPLIER_PAYMENT_ALREADY_AUTHORIZED");
+        ok(send(actionUrl(authorization), "finance", action(view(id, "finance"), "RETIRE")), 202);
+        okError(send(path(id) + "/revoke", "finance", revokeInput(id)), 409, "SUPPLIER_PAYMENT_ALREADY_AUTHORIZED");
+        assertThat(app(id).status()).isEqualTo(ApplicationStatus.APPROVED); assertThat(reservations.active("demo", id)).isPresent();
+    }
+
+    @Test void revokedPaymentCannotBeAuthorizedOrReviewedAgain() throws Exception {
+        UUID id = approved(); queueAndRead(id); var input = authorizeInput(id, view(id, "finance"));
+        ok(send(path(id) + "/revoke", "finance", revokeInput(id)), 200);
+        assertThat(send(financePath(id) + "/authorizations", "finance", input).getStatus()).isBetween(400, 499);
+        assertThat(send(financePath(id) + "/reviews", "finance", reviewInput(id)).getStatus()).isBetween(400, 499);
+        assertThat(count("supplier_payment_authorization", id)).isZero(); assertThat(reservations.active("demo", id)).isEmpty();
+    }
+
+    @Test void concurrentAuthorizationAndRevocationLeaveOnlyOneBusinessResult() throws Exception {
+        UUID id = approved(); queueAndRead(id); var authorize = authorizeInput(id, view(id, "finance")); var revoke = revokeInput(id);
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var authorized = pool.submit(() -> { start.await(); return send(financePath(id) + "/authorizations", "finance", authorize).getStatus(); });
+            var revoked = pool.submit(() -> { start.await(); return send(path(id) + "/revoke", "finance", revoke).getStatus(); });
+            start.countDown(); int first = authorized.get(20, java.util.concurrent.TimeUnit.SECONDS), second = revoked.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(first == 202 ^ second == 200).as("authorize=%s revoke=%s", first, second).isTrue();
+            assertThat(count("supplier_payment_authorization", id)).isEqualTo(first == 202 ? 1 : 0);
+            assertThat(app(id).status()).isEqualTo(first == 202 ? ApplicationStatus.APPROVED : ApplicationStatus.REVOKED);
+            assertThat(reservations.active("demo", id).isPresent()).isEqualTo(first == 202);
+        } finally { pool.shutdownNow(); }
     }
 
     @Test void auditFailureRollsBackAuthorizationConsumptionQueueAndIdempotencyResponse() throws Exception {
@@ -1982,6 +2014,7 @@ class SupplierFinanceWorkflowTest {
         var input = new java.util.HashMap<>(reviewInput(id)); input.put("reviewId", view.at("/review/id").asText()); input.put("reviewVersion", view.at("/review/version").asLong()); input.put("comment", "已核对新鲜余额，授权原应付预留"); return input;
     }
     private Map<String, Object> action(JsonNode view, String action) { return Map.of("action", action, "holdVersion", view.at("/hold/version").asLong(), "comment", "根据原预留状态处理"); }
+    private Map<String, Object> revokeInput(UUID id) { return Map.of("applicationVersion", app(id).version(), "requestVersion", current(id).version(), "comment", "合成撤销原因"); }
     private String financePath(UUID id) { return path(id) + "/supplier-payment"; }
     private String actionUrl(UUID id) { return "/api/v1/supplier-payments/" + id + "/finance-actions"; }
     private JsonNode view(UUID id, String actor) throws Exception { var response = read(financePath(id), actor); assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store"); return ok(response, 200); }

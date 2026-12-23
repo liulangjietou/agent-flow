@@ -11,7 +11,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 审批状态与应付占用之间的跨聚合规则；提交、重提、拒绝及作废共享原申请事务。
+ * 审批状态与应付占用之间的跨聚合规则；提交、重提、拒绝、作废及财务撤销共享原申请事务。
  * @author owlzhangfq@gmail.com
  */
 @Service
@@ -36,13 +36,14 @@ public class ProcurementPayableReservations {
         reservations.create(next);
     }
 
-    /** 只有实际拒绝或作废才释放；退回、撤回和批准均保留原占用。 */
+    /** 只有实际拒绝、作废或财务撤销才释放；退回、撤回和批准均保留原占用。付款授权是否已开始由撤销入口核对。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void releaseStopped(Application application, String actor, Instant now) {
         if (application.businessReference() == null || application.businessReference().type() != BusinessReference.Type.PROCUREMENT_PAYMENT) return;
         var reason = switch (application.status()) {
             case REJECTED -> ProcurementPayableReservation.ReleaseReason.REJECTED;
             case CANCELLED -> ProcurementPayableReservation.ReleaseReason.CANCELLED;
+            case REVOKED -> ProcurementPayableReservation.ReleaseReason.REVOKED;
             default -> throw mismatch();
         };
         var old = reservations.active(application.tenantId(), application.businessReference().id()).orElse(null);
