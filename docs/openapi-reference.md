@@ -8,6 +8,8 @@
 
 费用财务报表使用 `GET /api/v1/reports/expense-finance`，仅 FINANCE 角色可进入，汇总仍受各原审批轮次的完整敏感字段读取权限约束。提交日期使用 UTC，当前余额与积压另列生成时点；金额为逐币种精确字符串，未知样本与空分母明确为 null。字段与筛选口径见[费用财务报表](expense-financial-reporting.md)，响应禁止缓存。
 
+单据与付款一致性检查使用 `GET /api/v1/reports/finance-consistency`，角色与日期规则相同，只返回当前身份可读单据的状态与编号。结论口径见[单据与付款一致性检查](finance-consistency.md)。
+
 事件契约的 9 个后台接口支持管理员明确发布、精确版本启停和审计历史，以及流程管理员只读选择已发布版本。原始发布正文不会随新版或启停改变；写入回放返回原回执后需要重新读取当前状态。此阶段尚无可接收外部事件或推进等待节点的公开入口，具体边界见[事件契约](event-contracts.md)。
 
 ## 最小集成顺序
@@ -61,6 +63,8 @@
 全员会签的加减签使用独立入口：`GET /api/v1/tasks/{taskId}/countersign-members` 读取实际责任集合，`POST /api/v1/tasks/{taskId}/countersign-changes` 明确增加或移除未决责任。请求携带 `action=ADD/REMOVE`、唯一目标、原因、申请版本及原幂等键，不接受查询参数或客户端提供的轮次与人数。管理员不能越过实际任务关系；委派期间不能增减。响应为 `no-store`，结果未知按原请求恢复，成功不代表该节点已同意。申请审计、管理员审计及本人已办支持 `ADD_SIGNER`、`REMOVE_SIGNER`，取消通知为 `TASK_COUNTERSIGN_REMOVED`。完整边界见[加减签办理](countersign-membership.md)。
 
 审批运营接口仅允许 ADMIN。轮次按 UTC 提交窗口统计，当前积压独立于日期窗口；退回率排除撤回。详见 [审批运营统计](approval-operations.md)。
+
+`GET /api/v1/operations/approval-diagnoses` 仅允许 ADMIN，列出无人可办、超时、状态不一致和待核实的在审申请，只读。响应带 `nextCursor` 时表示还有申请没有检查。详见 [审批异常诊断](approval-diagnosis.md)。
 
 首次流程进度通过 `/system/first-workflow` 查询当前租户精确发布版本的实际轮次，不从旧版本或本地步骤勾选推断完成。详见[首次流程使用引导](first-workflow-guide.md)。
 

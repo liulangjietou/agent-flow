@@ -5,6 +5,7 @@ import io.agentflow.finance.FinanceResult;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.net.httpserver.HttpServer;
 import io.agentflow.approval.model.Application;
+import io.agentflow.approval.model.ApplicationStatus;
 import io.agentflow.approval.repository.ApplicationRepository;
 import io.agentflow.auth.AuthService;
 import io.agentflow.common.Actor;
@@ -629,6 +630,39 @@ class SupplierFinanceWorkflowTest {
         assertThat(reservations.active("demo", id)).isPresent(); assertThat(calls.keySet()).doesNotContain("supplier-payable-hold-command");
     }
 
+    @Test void approvedPaymentCannotBeRevokedOnceAuthorizationHasStartedEvenAfterRetirement() throws Exception {
+        UUID id = approved(); assertThat(view(id, "finance").at("/actions/revoke").asBoolean()).isTrue(); queueAndRead(id);
+        UUID authorization = UUID.fromString(ok(send(financePath(id) + "/authorizations", "finance", authorizeInput(id, view(id, "finance"))), 202).path("authorizationId").asText());
+        okError(send(path(id) + "/revoke", "finance", revokeInput(id)), 409, "SUPPLIER_PAYMENT_ALREADY_AUTHORIZED");
+        assertThat(view(id, "finance").at("/actions/revoke").asBoolean()).isFalse();
+        ok(send(actionUrl(authorization), "finance", action(view(id, "finance"), "RETIRE")), 202);
+        okError(send(path(id) + "/revoke", "finance", revokeInput(id)), 409, "SUPPLIER_PAYMENT_ALREADY_AUTHORIZED");
+        assertThat(view(id, "finance").at("/actions/revoke").asBoolean()).isFalse();
+        assertThat(app(id).status()).isEqualTo(ApplicationStatus.APPROVED); assertThat(reservations.active("demo", id)).isPresent();
+    }
+
+    @Test void revokedPaymentCannotBeAuthorizedOrReviewedAgain() throws Exception {
+        UUID id = approved(); queueAndRead(id); var input = authorizeInput(id, view(id, "finance"));
+        ok(send(path(id) + "/revoke", "finance", revokeInput(id)), 200);
+        assertThat(send(financePath(id) + "/authorizations", "finance", input).getStatus()).isBetween(400, 499);
+        assertThat(send(financePath(id) + "/reviews", "finance", reviewInput(id)).getStatus()).isBetween(400, 499);
+        assertThat(count("supplier_payment_authorization", id)).isZero(); assertThat(reservations.active("demo", id)).isEmpty();
+    }
+
+    @Test void concurrentAuthorizationAndRevocationLeaveOnlyOneBusinessResult() throws Exception {
+        UUID id = approved(); queueAndRead(id); var authorize = authorizeInput(id, view(id, "finance")); var revoke = revokeInput(id);
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var authorized = pool.submit(() -> { start.await(); return send(financePath(id) + "/authorizations", "finance", authorize).getStatus(); });
+            var revoked = pool.submit(() -> { start.await(); return send(path(id) + "/revoke", "finance", revoke).getStatus(); });
+            start.countDown(); int first = authorized.get(20, java.util.concurrent.TimeUnit.SECONDS), second = revoked.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(first == 202 ^ second == 200).as("authorize=%s revoke=%s", first, second).isTrue();
+            assertThat(count("supplier_payment_authorization", id)).isEqualTo(first == 202 ? 1 : 0);
+            assertThat(app(id).status()).isEqualTo(first == 202 ? ApplicationStatus.APPROVED : ApplicationStatus.REVOKED);
+            assertThat(reservations.active("demo", id).isPresent()).isEqualTo(first == 202);
+        } finally { pool.shutdownNow(); }
+    }
+
     @Test void auditFailureRollsBackAuthorizationConsumptionQueueAndIdempotencyResponse() throws Exception {
         UUID id = approved(); UUID review = queueAndRead(id); var input = authorizeInput(id, view(id, "finance")); String key = UUID.randomUUID().toString();
         jdbc.execute("ALTER TABLE audit_event ADD CONSTRAINT fixture_supplier_audit CHECK(action<>'SUPPLIER_PAYMENT_AUTHORIZE' OR application_id<>'" + app(id).id() + "')");
@@ -649,6 +683,96 @@ class SupplierFinanceWorkflowTest {
         ok(send(actionUrl(authorization), "finance", action(unknown, "QUERY")), 202); pollHold(authorization);
         assertThat(view(id, "finance").at("/hold/status").asText()).isEqualTo("HELD");
         assertThat(calls.keySet()).doesNotContain("supplier-payable-hold-command"); assertThat(calls.get("supplier-payable-hold-query").get()).isEqualTo(1);
+    }
+
+    @Test void consistencyFollowsTheOriginalPaymentAndNeverWritesOrCallsOut() throws Exception {
+        UUID id = id(ok(send("/api/v1/procurement-payments", "alice", createBody(published(), content("70"))), 201)); submit(id);
+        assertThat(consistency(id, "finance")).as("审批中的占用是正常状态").isEmpty();
+        ok(send(actionPath(id), "finance", decision(id, "APPROVE")), 200); ok(send(actionPath(id), "manager", decision(id, "APPROVE")), 200);
+        var waiting = consistency(id, "finance"); assertThat(waiting).hasSize(1);
+        assertThat(waiting.get(0).path("reason").asText()).isEqualTo("AUTHORIZATION_PENDING"); assertThat(waiting.get(0).path("kind").asText()).isEqualTo("WAITING_AUTHORIZATION");
+        assertThat(waiting.get(0).path("overdue").asBoolean()).isFalse(); assertThat(waiting.get(0).path("operationId").isNull()).isTrue();
+        queueAndRead(id);
+        UUID authorization = UUID.fromString(ok(send(financePath(id) + "/authorizations", "finance", authorizeInput(id, view(id, "finance"))), 202).path("authorizationId").asText());
+        assertThat(consistencyReasons(id)).containsExactly("EXTERNAL_PROCESSING");
+        var claimed = holdService.claim("demo", authorization, Instant.now()); holdService.fail(claimed, SupplierPayableHoldOperation.Failure.TIMEOUT, Instant.now());
+        var unknown = consistency(id, "finance").get(0);
+        assertThat(unknown.path("kind").asText()).isEqualTo("UNKNOWN_RESULT"); assertThat(unknown.path("operationId").asText()).isEqualTo(authorization.toString());
+        assertThat(unknown.path("stage").asText()).isEqualTo("HOLD"); assertThat(unknown.path("operationStatus").asText()).isEqualTo("UNKNOWN");
+        assertThat(unknown.path("businessNo").asText()).isEqualTo(app(id).businessNo()); assertThat(unknown.path("roundNo").asInt()).isEqualTo(1);
+        var before = financeSnapshot(id); var calledBefore = Map.copyOf(calls).toString();
+        consistency(id, "finance"); assertThat(financeSnapshot(id)).isEqualTo(before); assertThat(Map.copyOf(calls).toString()).isEqualTo(calledBefore);
+        assertPrivateFactsAbsent(unknown);
+        ok(send(actionUrl(authorization), "finance", action(view(id, "finance"), "QUERY")), 202); pollHold(authorization);
+        assertThat(consistencyReasons(id)).containsExactly("AWAITING_CASHIER");
+        // 管理员同样受原字段权限约束，看不到单据也看不到编号；其他角色不能进入。
+        var admin = ok(read(consistencyPath(), "admin"), 200); assertThat(admin.toString()).doesNotContain(id.toString(), app(id).businessNo());
+        assertThat(admin.path("incomplete").asBoolean()).isFalse();
+        for (String user : List.of("alice", "manager", "cashier")) assertThat(read(consistencyPath(), user).getStatus()).isEqualTo(403);
+        okError(read(consistencyPath() + "&tenantId=other", "finance"), 400, "INVALID_EXPENSE_REPORT_QUERY");
+    }
+
+    @Test void consistencyAcceptsLegalRetentionAndReportsResidualOrCrossRoundReservations() throws Exception {
+        UUID id = id(ok(send("/api/v1/procurement-payments", "alice", createBody(published(), content("70"))), 201)); submit(id);
+        ok(send(actionPath(id), "finance", decision(id, "RETURN")), 200);
+        assertThat(reservations.active("demo", id)).isPresent(); assertThat(consistency(id, "finance")).as("退回保留原占用").isEmpty();
+        submit(id); ok(send(actionPath(id), "finance", decision(id, "APPROVE")), 200); assertThat(consistency(id, "finance")).as("重提已替换占用").isEmpty();
+        reactivate(id, 1); assertThat(consistencyReasons(id)).containsExactly("RESERVATION_ROUND_MISMATCH");
+        var crossed = consistency(id, "finance").get(0); assertThat(crossed.path("roundNo").asInt()).isEqualTo(2); assertThat(crossed.path("reservedRoundNo").asInt()).isEqualTo(1);
+
+        UUID rejected = id(ok(send("/api/v1/procurement-payments", "alice", createBody(published(), content("70"))), 201)); submit(rejected);
+        ok(send(actionPath(rejected), "finance", decision(rejected, "REJECT")), 200); assertThat(consistency(rejected, "finance")).as("驳回已正常释放").isEmpty();
+        reactivate(rejected, 1); var residual = consistency(rejected, "finance"); assertThat(residual).hasSize(1);
+        assertThat(residual.get(0).path("reason").asText()).isEqualTo("RESERVATION_NOT_RELEASED"); assertThat(residual.get(0).path("applicationStatus").asText()).isEqualTo("REJECTED");
+        // 检查只报告，不替用户释放。
+        assertThat(reservations.active("demo", rejected)).isPresent();
+
+        UUID revoked = approved(); ok(send(path(revoked) + "/revoke", "finance", revokeInput(revoked)), 200); assertThat(consistency(revoked, "finance")).as("撤销已正常释放").isEmpty();
+        UUID missing = approved(); jdbc.update("UPDATE procurement_payable_reservation SET version=2,released_at=held_at,active_request_id=NULL,active_payable_reference=NULL WHERE tenant_id='demo' AND request_id=?", missing.toString());
+        assertThat(consistencyReasons(missing)).contains("RESERVATION_MISSING");
+        UUID broken = approved(); jdbc.update("UPDATE procurement_payable_reservation SET state_json='{}' WHERE tenant_id='demo' AND request_id=?", broken.toString());
+        assertThat(consistencyReasons(broken)).contains("RESERVATION_BINDING_MISMATCH");
+    }
+
+    @Test void consistencyTracksPaidBankUntilLocalCompletionAndReportsConflicts() throws Exception {
+        UUID payment = paidBank(); UUID request = bankPayments.find("demo", payment).orElseThrow().command().holdCommand().authorization().source().reservation().source().requestId();
+        assertThat(consistencyReasons(request)).containsExactly("AWAITING_SETTLEMENT");
+        jdbc.update("UPDATE supplier_payment_operation SET status='RECONCILING' WHERE tenant_id='demo' AND id=?", payment.toString());
+        assertThat(consistencyReasons(request)).containsExactly("EXTERNAL_CONFLICT");
+        jdbc.update("UPDATE supplier_payment_operation SET status='SUCCEEDED' WHERE tenant_id='demo' AND id=?", payment.toString());
+        UUID settlement = queueSettlement(payment); assertThat(consistencyReasons(request)).containsExactly("EXTERNAL_PROCESSING");
+        pollSettlement(settlement); assertThat(consistency(request, "finance")).as("结算完成后不再列出").isEmpty();
+    }
+
+    @Test void competingAuthorizationAndRevocationNeverLeaveAnInconsistentDocument() throws Exception {
+        UUID id = approved(); queueAndRead(id); var authorize = authorizeInput(id, view(id, "finance")); var revoke = revokeInput(id);
+        var start = new java.util.concurrent.CountDownLatch(1); var pool = java.util.concurrent.Executors.newFixedThreadPool(3);
+        try {
+            var writes = List.of(pool.submit(() -> { start.await(); return send(financePath(id) + "/authorizations", "finance", authorize).getStatus(); }),
+                    pool.submit(() -> { start.await(); return send(path(id) + "/revoke", "finance", revoke).getStatus(); }));
+            var seen = pool.submit(() -> { start.await(); return consistencyReasons(id); });
+            start.countDown(); for (var write : writes) write.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(seen.get(20, java.util.concurrent.TimeUnit.SECONDS)).isSubsetOf("AUTHORIZATION_PENDING", "EXTERNAL_PROCESSING");
+            assertThat(consistency(id, "finance")).allMatch(item -> !item.path("kind").asText().equals("MISMATCH"));
+        } finally { pool.shutdownNow(); }
+    }
+
+    private String consistencyPath() { return "/api/v1/reports/finance-consistency?from=" + java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusDays(1); }
+    private List<JsonNode> consistency(UUID id, String user) throws Exception {
+        var response = read(consistencyPath(), user); assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store"); var items = new java.util.ArrayList<JsonNode>();
+        ok(response, 200).path("items").forEach(item -> { if (item.path("businessId").asText().equals(id.toString())) items.add(item); }); return items;
+    }
+    private List<String> consistencyReasons(UUID id) throws Exception { return consistency(id, "finance").stream().map(item -> item.path("reason").asText()).toList(); }
+    /** 只用于合成残留占用：把指定轮次恢复为尚未结束，其余轮次保持结束。 */
+    private void reactivate(UUID id, int round) {
+        jdbc.update("UPDATE procurement_payable_reservation SET version=2,released_at=held_at,active_request_id=NULL,active_payable_reference=NULL WHERE tenant_id='demo' AND request_id=? AND version=1", id.toString());
+        String reservation = jdbc.queryForObject("SELECT id FROM procurement_payable_reservation WHERE tenant_id='demo' AND request_id=? AND round_no=?", String.class, id.toString(), round);
+        String original = jdbc.queryForObject("SELECT state_json FROM procurement_payable_reservation_revision WHERE tenant_id='demo' AND reservation_id=? AND version=1", String.class, reservation);
+        jdbc.update("UPDATE procurement_payable_reservation SET version=1,released_at=NULL,active_request_id=request_id,active_payable_reference=payable_reference,state_json=? WHERE tenant_id='demo' AND id=?", original, reservation);
+    }
+    private String financeSnapshot(UUID id) {
+        return List.of("procurement_payable_reservation", "supplier_payment_authorization").stream().map(table -> jdbc.queryForList("SELECT * FROM " + table + " WHERE tenant_id='demo' AND request_id=?", id.toString()).toString()).toList()
+                + jdbc.queryForList("SELECT version,status,attempts,dispatches FROM supplier_payable_hold_operation WHERE tenant_id='demo'").toString() + jdbc.queryForObject("SELECT COUNT(*) FROM audit_event", Long.class);
     }
 
     @Test void anotherRequestsFreshReviewCannotAuthorizeThisApprovedPayable() throws Exception {
@@ -1982,6 +2106,7 @@ class SupplierFinanceWorkflowTest {
         var input = new java.util.HashMap<>(reviewInput(id)); input.put("reviewId", view.at("/review/id").asText()); input.put("reviewVersion", view.at("/review/version").asLong()); input.put("comment", "已核对新鲜余额，授权原应付预留"); return input;
     }
     private Map<String, Object> action(JsonNode view, String action) { return Map.of("action", action, "holdVersion", view.at("/hold/version").asLong(), "comment", "根据原预留状态处理"); }
+    private Map<String, Object> revokeInput(UUID id) { return Map.of("applicationVersion", app(id).version(), "requestVersion", current(id).version(), "comment", "合成撤销原因"); }
     private String financePath(UUID id) { return path(id) + "/supplier-payment"; }
     private String actionUrl(UUID id) { return "/api/v1/supplier-payments/" + id + "/finance-actions"; }
     private JsonNode view(UUID id, String actor) throws Exception { var response = read(financePath(id), actor); assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store"); return ok(response, 200); }

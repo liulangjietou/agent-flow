@@ -4,6 +4,7 @@ import { api } from '../api'
 import DefinitionPicker from './DefinitionPicker.vue'
 import TaskDeadlineStatus from './TaskDeadlineStatus.vue'
 import OperationsOutcomeMetrics from './OperationsOutcomeMetrics.vue'
+import ApprovalDiagnoses from './ApprovalDiagnoses.vue'
 import { ApprovalOperationsQuery, defaultOperationsFilter, operationsDuration, operationsFilter, type OperationsProcess } from '../approvalOperations'
 
 const props = defineProps<{ scopeKey: string; refreshVersion: number }>()
@@ -39,6 +40,7 @@ onUnmounted(() => query.clear())
 <template>
   <section class="content operations" :aria-busy="query.loading">
     <div class="page-heading"><div><p class="eyebrow">OPERATIONS / APPROVALS</p><h2>审批运营</h2><p class="subhead">看提交与结论，也看仍在等待的审批。</p></div><button class="secondary" :disabled="query.loading" @click="refresh">{{ query.loading ? '正在统计…' : '刷新报告' }}</button></div>
+    <ApprovalDiagnoses :scope-key="scopeKey" :refresh-version="refreshVersion" @open="emit('open', $event)" />
     <form class="panel operations-filters" aria-label="统计筛选" @submit.prevent="refresh">
       <label>开始日期（UTC）<input v-model="filters.from" type="date" required /></label>
       <label>结束日期（UTC）<input v-model="filters.to" type="date" required /></label>

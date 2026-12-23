@@ -57,12 +57,14 @@ import type { FirstWorkflowReport } from './firstWorkflow'
 import type { ApplicationComment, CommentDraft, CommentPage, CommentQuery } from './applicationComments'
 import { readCommentMentionPage, validateCommentReceipt, type CommentMentionFilter, type CommentMentionPage } from './commentMentions.js'
 import type { OperationsFilter, OperationsReport } from './approvalOperations'
+import type { DiagnosisFilter, DiagnosisPage } from './approvalDiagnosis'
+import type { BranchSample, HealthFinding } from './definitionHealth'
 import type { FinancialFilter } from './expenseFinancialReporting'
 import type { AssigneeOption } from './definitionAssignees'
 import type { FormAssigneeOption } from './formAssignees'
 import type { ApiDocument } from './apiReference'
 import { PendingWrites, type WriteRequest } from './pendingWrites.js'
-import { validateTaskAssignmentReceipt } from './taskActions.js'
+import { validateTaskActionReceipt, type TaskActionReceipt } from './taskActions.js'
 import { validateTaskFieldsReceipt, type TaskFieldsInput, type TaskFieldsReceipt } from './taskFields.js'
 import { validateTaskRoutingReceipt, type TaskAppendInput, type TaskReturnInput, type TaskRoutingReceipt } from './taskRouting.js'
 import { validateCountersignReceipt, type CountersignInput, type CountersignReceipt, type CountersignView } from './countersignMembership.js'
@@ -74,6 +76,7 @@ import type { ExpenseDetail, ExpenseWorkflow, ExpensePage, ExpenseItem, ExpenseF
 import type { FinanceCatalog, ExpenseCreate, ExpenseRevise, PrecheckOptions, PrecheckInput, PrecheckView, InvoiceItem } from './expenseDraft'
 import type { InvoiceOriginal, InvoiceUploadInput, InvoiceWalletOptions, InvoiceVerificationOptions, InvoiceVerificationInput, InvoiceVerificationJob, InvoiceConflict } from './invoiceWallet'
 import type { AdvanceRequestItem, AdvanceDetail, AdvanceCreate, AdvanceRevise, AdvanceReceipt, AdvanceVersions, AdvanceCheckOptions, AdvanceCheckInput, AdvanceCheckView } from './advanceRequest'
+import { validateRevocationReceipt, type ProcurementRevokeInput, type ProcurementVoucherDraft } from './procurementFinance.js'
 import type { ProcurementPaymentItem, ProcurementDetail, ProcurementCreate, ProcurementRevise, ProcurementReceipt, ProcurementVersions, ProcurementCheckOptions, ProcurementCheckInput, ProcurementCheckView } from './procurementPayment'
 import type { BudgetAdjustmentItem, BudgetAdjustmentDetail, BudgetAdjustmentCreate, BudgetAdjustmentRevise, BudgetAdjustmentReceipt, BudgetAdjustmentVersions, BudgetAdjustmentCheckOptions, BudgetAdjustmentCheckInput, BudgetAdjustmentCheckView } from './budgetAdjustment'
 import type { RepaymentView, RepaymentQueryInput, RepaymentRecordInput, RepaymentActionReceipt } from './advanceRepayment'
@@ -126,7 +129,7 @@ export interface BranchDiagnostic {
   gatewayId: string; field: string; edgeIds: string[]; sampleValue?: string | null; missingValue: boolean
 }
 /** 发布就绪检查同时返回阻断规则码与可定位的分支诊断。@author owlzhangfq@gmail.com */
-export interface ValidationResult { errors: string[]; branchDiagnostics: BranchDiagnostic[] }
+export interface ValidationResult { errors: string[]; branchDiagnostics: BranchDiagnostic[]; findings?: HealthFinding[]; branchSamples?: BranchSample[] }
 /** 服务端保存的发布事实；旧版本可能缺少完整记录。@author owlzhangfq@gmail.com */
 export interface PublicationResponse {
   recorded: boolean
@@ -471,7 +474,7 @@ async function request<T>(path: string, init: RequestInit = {}, format: 'json' |
       NOTIFICATION_DUPLICATE_ACK_REQUIRED: '接收方可能已经收到，请明确确认可能重复后再重试。',
       TASK_FIELD_NOT_EDITABLE: '当前节点不能修改这些字段，请刷新任务后重试。', TASK_FIELD_CHANGE_CONFLICT: '内容没有变化，或修改会清除、影响你无权修改的其他字段，未保存。',
       TASK_RETURN_TARGET_UNAVAILABLE: '不能退回到所选节点，请刷新任务后重新选择。', TASK_ROUTING_UNSUPPORTED: '这类申请的审批步骤是固定的，不能退回节点或追加审批人。',
-      TASK_RELEASE_AFTER_APPROVAL: '上一位审批人已同意并指定由你继续审批，请直接作出决定或转交。', APPROVAL_REJECTION_POLICY_INVALID: '按票统计驳回只适用于“任一人通过”和“按比例会签”。',
+      TASK_RELEASE_AFTER_APPROVAL: '上一位审批人已同意并指定由你继续审批，请直接作出决定或转交。', TASK_RELEASE_WITHOUT_CANDIDATE: '释放后没有其他人可以领取这项任务，请作出决定或转交给其他审批人。', APPROVAL_REJECTION_POLICY_INVALID: '按票统计驳回只适用于“任一人通过”和“按比例会签”。',
       SELF_SERVICE_PROXY_DISABLED: '本系统未开放自助设置代理，请联系管理员。',
       START_SCOPE_DENIED: '你不在这个流程的可发起范围内，请联系流程管理员。', INVALID_START_SCOPE: '发起范围无效，请核对所选人员和调整说明。',
       URGE_TOO_FREQUENT: '刚刚已经提醒过处理人，请稍后再催办。', URGE_NO_RECIPIENTS: '当前没有可以提醒的其他处理人。',
@@ -659,7 +662,7 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
   const comment = /^\/applications\/([^/?]+)\/comments$/.exec(operation.path)
   if (comment) validateCommentReceipt(result, decodeURIComponent(comment[1]!), JSON.parse(operation.body!) as CommentDraft)
   const taskAction = /^\/tasks\/([^/?]+)\/actions$/.exec(operation.path)
-  if (taskAction) validateTaskAssignmentReceipt(result, decodeURIComponent(taskAction[1]!), JSON.parse(operation.body!) as TaskActionInput)
+  if (taskAction) validateTaskActionReceipt(result, decodeURIComponent(taskAction[1]!), JSON.parse(operation.body!) as TaskActionInput)
   if (/^\/expense-reports\/[^/?]+\/handling-tasks(?:\/[^/?]+\/(close|inspect))?$/.test(operation.path)) validateHandlingReceipt(result, operation.path, operation.body!)
   if (/\/handling-tasks\/[^/?]+\/agent(?:\/(resume|cancel))?$/.test(operation.path)) validateAgentMutation(result, operation.path, operation.body!)
   if (/\/handling-tasks\/[^/?]+\/reads\/[^/?]+\/resume$/.test(operation.path)) validateReadRecovery(result, operation.path)
@@ -670,6 +673,8 @@ export const writeRequests = new PendingWrites(async (operation, key) => {
   if (routing) validateTaskRoutingReceipt(result, decodeURIComponent(routing[1]!), routing[2] === 'return-to-node' ? 'RETURN_TO_NODE' : 'APPEND_APPROVER', JSON.parse(operation.body!))
   const filling = /^\/tasks\/([^/?]+)\/fields$/.exec(operation.path)
   if (filling) validateTaskFieldsReceipt(result, decodeURIComponent(filling[1]!), JSON.parse(operation.body!))
+  const revocation = /^\/procurement-payments\/([^/?]+)\/revoke$/.exec(operation.path)
+  if (revocation) validateRevocationReceipt(result, decodeURIComponent(revocation[1]!), JSON.parse(operation.body!) as ProcurementRevokeInput)
   const timer = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/timers\/([^/?]+)\/retry$/.exec(operation.path)
   if (timer) validateTimerReceipt(result as TimerReceipt, decodeURIComponent(timer[1]!), Number(timer[2]), decodeURIComponent(timer[3]!), JSON.parse(operation.body!) as TimerRetryInput)
   const reassignment = /^\/applications\/([^/?]+)\/rounds\/([1-9][0-9]*)\/runtime\/tasks\/([^/?]+)\/reassign$/.exec(operation.path)
@@ -835,6 +840,9 @@ export const api = {
   procurementCheck: (id: string, jobId: string, signal: AbortSignal) => request<ProcurementCheckView>(`/procurement-payments/${encodeURIComponent(id)}/prechecks/${encodeURIComponent(jobId)}`, { signal, cache: 'no-store' }),
   submitProcurementPayment: (id: string, input: ProcurementVersions & { precheckId: string }) => write<ProcurementReceipt>(`/procurement-payments/${encodeURIComponent(id)}/submit`, 'POST', '正式提交采购付款申请', input),
   withdrawProcurementPayment: (id: string, input: ProcurementVersions & { comment: string }) => write<ProcurementReceipt>(`/procurement-payments/${encodeURIComponent(id)}/withdraw`, 'POST', '撤回采购付款申请', input),
+  procurementVoucherDraft: (id: string, roundNo: number, signal: AbortSignal) => request<ProcurementVoucherDraft>(`/procurement-payments/${encodeURIComponent(id)}/voucher-draft` + historyQuery({ roundNo }), { signal, cache: 'no-store' }),
+  downloadProcurementArchive: (id: string, roundNo: number, signal: AbortSignal) => request<Blob>(`/procurement-payments/${encodeURIComponent(id)}/archive/content` + historyQuery({ roundNo }), { signal, cache: 'no-store' }, 'zip'),
+  revokeProcurementPayment: (id: string, input: ProcurementRevokeInput) => write<ProcurementReceipt>(`/procurement-payments/${encodeURIComponent(id)}/revoke`, 'POST', '财务撤销采购付款批准', input),
   cancelProcurementPayment: (id: string, input: ProcurementVersions & { comment: string }) => write<ProcurementReceipt>(`/procurement-payments/${encodeURIComponent(id)}/cancel`, 'POST', '作废采购付款申请', input),
   budgetAdjustments: (filter: ExpenseFilter, signal: AbortSignal) => request<ExpensePage<BudgetAdjustmentItem>>('/budget-adjustments' + historyQuery(filter), { signal, cache: 'no-store' }),
   budgetAdjustment: (id: string, roundNo: number | undefined, signal: AbortSignal) => request<BudgetAdjustmentDetail>(`/budget-adjustments/${encodeURIComponent(id)}` + historyQuery({ roundNo }), { signal, cache: 'no-store' }),
@@ -1016,7 +1024,9 @@ export const api = {
   compareDefinition: (baselineId: string, body: ComparisonInput, signal: AbortSignal) => request<ComparisonResult>('/process-definitions/' + encodeURIComponent(baselineId) + '/compare', { method: 'POST', body: JSON.stringify(body), signal }),
   simulateDesign: (body: SimulationInput, signal: AbortSignal) => request<SimulationResult>('/process-definitions/simulate', { method: 'POST', body: JSON.stringify(body), signal }),
   previewFields: (body: FieldPreviewInput, signal: AbortSignal) => request<FieldPreviewResult>('/process-definitions/field-preview', { method: 'POST', body: JSON.stringify(body), signal }),
+  financeConsistency: (filter: { from: string; to: string }, signal: AbortSignal) => request<unknown>('/reports/finance-consistency' + historyQuery(filter), { signal }),
   expenseFinancialReport: (filter: FinancialFilter, signal: AbortSignal) => request<unknown>('/reports/expense-finance' + historyQuery(filter), { signal }),
+  approvalDiagnoses: (filter: DiagnosisFilter & { cursor?: string }, signal: AbortSignal) => request<DiagnosisPage>('/operations/approval-diagnoses' + historyQuery(filter), { signal }),
   approvalOperations: (filter: OperationsFilter, signal: AbortSignal) => request<OperationsReport>('/operations/approvals' + historyQuery(filter), { signal }),
   firstWorkflow: (id: string, signal: AbortSignal) => request<FirstWorkflowReport>('/system/first-workflow' + (id ? '?definitionId=' + encodeURIComponent(id) : ''), { signal }),
   tenantInitialization: (signal: AbortSignal) => {
@@ -1107,13 +1117,14 @@ export const api = {
   taskRecipients: (taskId: string, signal: AbortSignal) => request<string[]>(`/tasks/${encodeURIComponent(taskId)}/recipients`, { signal }),
   taskRouting: (taskId: string, signal: AbortSignal) => request<unknown>(`/tasks/${encodeURIComponent(taskId)}/routing`, { signal, cache: 'no-store' }),
   taskFields: (taskId: string, signal: AbortSignal) => request<unknown>(`/tasks/${encodeURIComponent(taskId)}/fields`, { signal, cache: 'no-store' }),
+  previewTaskFields: (taskId: string, body: TaskFieldsInput, signal: AbortSignal) => request<unknown>(`/tasks/${encodeURIComponent(taskId)}/fields/preview`, { method: 'POST', body: JSON.stringify(body), signal, cache: 'no-store' }),
   fillTaskFields: (taskId: string, body: TaskFieldsInput) => write<TaskFieldsReceipt>(`/tasks/${encodeURIComponent(taskId)}/fields`, 'POST', '填写审批节点字段', body),
   fieldChanges: (id: string, signal: AbortSignal) => request<unknown>(`/applications/${encodeURIComponent(id)}/field-changes`, { signal, cache: 'no-store' }),
   returnTaskToNode: (taskId: string, body: TaskReturnInput) => write<TaskRoutingReceipt>(`/tasks/${encodeURIComponent(taskId)}/return-to-node`, 'POST', '退回到指定节点', body),
   appendApprover: (taskId: string, body: TaskAppendInput) => write<TaskRoutingReceipt>(`/tasks/${encodeURIComponent(taskId)}/additional-approver`, 'POST', '同意并追加审批人', body),
   taskCountersignMembers: (taskId: string, signal: AbortSignal) => request<CountersignView>(`/tasks/${encodeURIComponent(taskId)}/countersign-members`, { signal, cache: 'no-store' }),
   changeCountersignMembers: (taskId: string, body: CountersignInput) => write<CountersignReceipt>(`/tasks/${encodeURIComponent(taskId)}/countersign-changes`, 'POST', body.action === 'ADD' ? '增加必要会签人' : '移除未决会签任务', body),
-  taskAction: (taskId: string, body: TaskActionInput) => write<{ taskId: string; action: string; applicationStatus: string; version: number }>(`/tasks/${encodeURIComponent(taskId)}/actions`, 'POST', '处理审批任务', body),
+  taskAction: (taskId: string, body: TaskActionInput) => write<TaskActionReceipt>(`/tasks/${encodeURIComponent(taskId)}/actions`, 'POST', '处理审批任务', body),
   searchAudit: (filters: AuditSearchFilters, signal: AbortSignal) => request<AuditSearchPage>('/operations/audit' + historyQuery(filters), { signal }),
   searchApplications: (filters: ApplicationSearchFilters, signal: AbortSignal) => request<ApplicationSearchPage>('/operations/applications' + historyQuery(filters), { signal }),
   searchVisibleApplications: (filters: ApplicationSearchFilters, signal: AbortSignal) => request<ApplicationSearchPage>('/applications/search' + historyQuery(filters), { signal }),

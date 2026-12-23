@@ -65,7 +65,6 @@ class OidcOrganizationJourneyIntegrationTest {
         settings.put("agentflow.auth.oidc.allow-insecure-loopback", true);
         settings.put("agentflow.web.allowed-origin", WEB_ORIGIN);
         settings.put("agentflow.sla.reminders-enabled", false);
-        settings.put("logging.level.root", "WARN");
         server = (ServletWebServerApplicationContext) new SpringApplicationBuilder(AgentflowApplication.class).run(
                 settings.entrySet().stream().map(entry -> "--" + entry.getKey() + "=" + entry.getValue()).toArray(String[]::new));
         json = server.getBean(JsonUtil.class);

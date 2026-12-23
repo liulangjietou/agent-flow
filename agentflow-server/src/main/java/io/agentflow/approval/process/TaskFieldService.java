@@ -57,6 +57,7 @@ public class TaskFieldService {
     static final String FILL_ACTION = "FILL_FIELDS";
     private final CurrentActor actors;
     private final FlowableTaskAuthorization authorization;
+    private final FlowableApprovalResponsibilities responsibilities;
     private final SubprocessExecutionLocks executionLocks;
     private final ApplicationRepository applications;
     private final SubmissionRoundRepository rounds;
@@ -72,11 +73,13 @@ public class TaskFieldService {
     private final JsonUtil json;
 
     /** 注入审批事务内的权威来源。 */
-    public TaskFieldService(CurrentActor actors, FlowableTaskAuthorization authorization, SubprocessExecutionLocks executionLocks,
+    public TaskFieldService(CurrentActor actors, FlowableTaskAuthorization authorization,
+            FlowableApprovalResponsibilities responsibilities, SubprocessExecutionLocks executionLocks,
             ApplicationRepository applications, SubmissionRoundRepository rounds, ProcessRuntimePort runtime, TaskService tasks,
             TaskRecipientDirectory recipients, OrganizationChoices organizationChoices, DefinitionDraftRepository definitions,
             ServiceTaskBindings serviceTasks, TaskAuditPort audit, TaskFieldChangeMapper changes, ApplicationFieldViews views, JsonUtil json) {
-        this.actors = actors; this.authorization = authorization; this.executionLocks = executionLocks; this.applications = applications;
+        this.actors = actors; this.authorization = authorization; this.responsibilities = responsibilities;
+        this.executionLocks = executionLocks; this.applications = applications;
         this.rounds = rounds; this.runtime = runtime; this.tasks = tasks; this.recipients = recipients;
         this.organizationChoices = organizationChoices; this.definitions = definitions; this.serviceTasks = serviceTasks;
         this.audit = audit; this.changes = changes; this.views = views; this.json = json;
@@ -95,12 +98,33 @@ public class TaskFieldService {
         Actor actor = actors.actor();
         Task task = authorization.require(taskId, actor);
         Application application = authorization.application(actor, task);
-        var fields = supported(application, task) ? application.formSchema().editableFields(task.getTaskDefinitionKey(), application.payload())
-                : List.<FormSchema.Field>of();
-        var values = new LinkedHashMap<String, Object>();
-        fields.stream().map(FormSchema.Field::key).filter(application.payload()::containsKey).forEach(key -> values.put(key, application.payload().get(key)));
+        if (supported(application, task)) return editable(application, task, application.payload());
         int version = application.formSchema() == null ? FormSchema.CURRENT_VERSION : application.formSchema().schemaVersion();
-        return new Editable(taskId, application.version(), new FormSchema(version, fields.stream().map(FormSchema.Field::standalone).toList()), values);
+        return new Editable(taskId, application.version(), new FormSchema(version, List.of()), Map.of(), false);
+    }
+
+    /** 按拟修改的内容返回适用字段，不保存；显示条件只在服务端求值，不向办理人说明条件或其他字段的内容。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Editable preview(String taskId, FillInput input) {
+        Actor actor = actors.actor();
+        Task task = authorization.require(taskId, actor);
+        Application application = authorization.application(actor, task);
+        application.checkVersion(input.expectedVersion());
+        if (!supported(application, task)) throw notEditable();
+        return editable(application, task, application.formSchema().proposeAtNode(task.getTaskDefinitionKey(), application.payload(), input.values()));
+    }
+
+    private static Editable editable(Application application, Task task, Map<String, Object> payload) {
+        var schema = application.formSchema(); String node = task.getTaskDefinitionKey();
+        var fields = schema.editableFields(node, payload);
+        var values = new LinkedHashMap<String, Object>();
+        fields.stream().map(FormSchema.Field::key).filter(payload::containsKey).forEach(key -> values.put(key, payload.get(key)));
+        return new Editable(task.getId(), application.version(), new FormSchema(schema.schemaVersion(), fields.stream().map(FormSchema.Field::standalone).toList()),
+                values, schema.grantedFields(node).stream().anyMatch(field -> field.visibleWhen() != null));
+    }
+
+    private static DomainException notEditable() {
+        return new DomainException(ErrorCode.TASK_FIELD_NOT_EDITABLE, "The current task does not allow filling fields");
     }
 
     /** 修改立即生效并参与后续条件判断；任务仍待办理，提交轮次保留申请人提交的原文。 */
@@ -111,7 +135,7 @@ public class TaskFieldService {
         // 等待锁期间任务可能已被他人办理，必须重新授权。
         Task task = authorization.require(taskId, actor);
         application.checkVersion(input.expectedVersion());
-        if (!supported(application, task)) throw new DomainException(ErrorCode.TASK_FIELD_NOT_EDITABLE, "The current task does not allow filling fields");
+        if (!supported(application, task)) throw notEditable();
         var before = application.payload();
         application.fillTaskFields(input.expectedVersion(), task.getTaskDefinitionKey(), input.values());
         var after = application.payload();
@@ -158,6 +182,8 @@ public class TaskFieldService {
                     .allowedActions(task.getAssignee() != null).contains(TaskAction.APPROVE)) return false;
         // 会签中已有人表示意见后，内容不能再变，否则先前意见对应的不是最终内容。
         if (tasks.getVariable(task.getId(), FlowableCountersignMembers.COMPLETED) instanceof Number completed && completed.intValue() > 0) return false;
+        // 后加签时原审批人已经同意当前内容；标记只在本任务上，退回后重新生成的任务恢复填写。
+        if (!responsibilities.priorApprovers(task).isEmpty()) return false;
         return rounds.findByRound(application.tenantId(), application.id(), application.roundNo())
                 .filter(round -> round.status() == SubmissionRound.Status.IN_APPROVAL && round.processInstanceId().equals(task.getProcessInstanceId())).isPresent();
     }
@@ -170,10 +196,10 @@ public class TaskFieldService {
     }
 
     /**
-     * 当前任务可填写的字段及现有内容。
+     * 当前任务可填写的字段及现有内容；conditional 表示部分授权字段是否适用取决于内容，修改后需要重新预览。
      * @author owlzhangfq@gmail.com
      */
-    public record Editable(String taskId, long applicationVersion, FormSchema formSchema, Map<String, Object> values) { }
+    public record Editable(String taskId, long applicationVersion, FormSchema formSchema, Map<String, Object> values, boolean conditional) { }
 
     /**
      * values 只包含要修改的字段，null 表示清空。

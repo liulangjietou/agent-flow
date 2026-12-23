@@ -215,6 +215,40 @@ class PrecheckExplanationIntegrationTest {
         assertThat(reports.find("demo", report.id()).orElseThrow().version()).isEqualTo(1);
     }
 
+    @Test void explanationPreviewDeliveryAndLeaseFollowThePurposeTarget() throws Exception {
+        try (var targets = new SeparateModelTargets(configuration, PrecheckExplanationRun.PROMPT_VERSION)) {
+            var report = report(); var job = checked(report); int before = REQUESTS.get();
+            var options = read(report, "/input?precheckId=" + job.input().id(), "alice", 200);
+            assertThat(options.path("destination").asText()).isEqualTo(targets.purposeDestination());
+            assertThat(options.path("providerId").asText()).isEqualTo(SeparateModelTargets.PURPOSE_PROVIDER);
+            UUID id = queue(report, job); worker.poll(); var state = runs.find("demo", id).orElseThrow().state();
+            assertThat(state.status()).isEqualTo(PrecheckExplanationRun.Status.COMPLETED);
+            assertThat(state.leaseUntil()).isEqualTo(state.startedAt().plusSeconds(150));
+            assertThat(REQUESTS.get()).isEqualTo(before + 1); assertThat(targets.globalRequests()).isZero();
+        }
+    }
+
+    @Test void agentPreviewDeliveryAndLeaseFollowThePurposeTargetIncludingRepairAttempts() throws Exception {
+        try (var targets = new SeparateModelTargets(configuration, ExpenseAgentRun.PROMPT_VERSION)) {
+            var report = report(); String root = startAgent(report, List.of(), "agent-read"); int before = REQUESTS.get();
+            var scope = Map.of("policyLineNos", List.of(), "invoiceIds", List.of(), "precheckIds", List.of(), "maxSteps", 8);
+            var preview = command(root + "/preview", "alice", scope, UUID.randomUUID().toString(), 200);
+            assertThat(preview.path("destination").asText()).isEqualTo(targets.purposeDestination());
+            assertThat(preview.path("providerId").asText()).isEqualTo(SeparateModelTargets.PURPOSE_PROVIDER);
+            var running = new AtomicReference<JsonNode>();
+            DURING_AGENT.set(() -> {
+                try { running.set(query(root, "alice", 200)); } catch (Exception failure) { throw new IllegalStateException(failure); }
+            });
+            agentWorker.poll();
+            // 每次协议修复都是独立请求并各有完整超时预算，租约必须覆盖全部尝试及宽限。
+            var state = running.get().path("state"); int attempts = 1 + configuration.getInvalidOutputRepairAttempts();
+            assertThat(java.time.Duration.between(Instant.parse(state.path("updatedAt").asText()), Instant.parse(state.path("leaseUntil").asText())))
+                    .isEqualTo(java.time.Duration.ofSeconds(SeparateModelTargets.PURPOSE_TIMEOUT_SECONDS * attempts + 30L));
+            assertThat(query(root, "alice", 200).at("/state/status").asText()).isEqualTo("TOOL_READY");
+            assertThat(REQUESTS.get()).isEqualTo(before + 1); assertThat(targets.globalRequests()).isZero();
+        }
+    }
+
     @Test void cancellingWhileModelIsInFlightRejectsItsLateDecision() throws Exception {
         var report = report(); String root = startAgent(report, List.of(), "agent-read");
         DURING_AGENT.set(() -> {

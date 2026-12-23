@@ -36,6 +36,8 @@ public class FlowableApprovalResponsibilities implements TaskListener {
     public static final String SNAPSHOT_PREFIX = "agentflowApprovalResponsibilities_";
     public static final String DECISIONS_PREFIX = "agentflowApprovedSubjects_";
     private static final String PRIOR_APPROVERS = "agentflowPriorApprovers";
+    /** 按名称保存职责约束的变量；另有以 SNAPSHOT_PREFIX 开头的节点快照。供批量读取时先筛出需要逐项核对的实例。 */
+    public static final List<String> CONSTRAINT_VARIABLES = List.of(PRIOR_APPROVERS, ExpenseSelfApprovalBindings.VARIABLE);
     private final ApplicationRepository applications;
     private final TaskRecipientDirectory directory;
     private final FlowableOrganizationMembers organization;

@@ -313,6 +313,10 @@ class EventWaitIntegrationTest {
         mvc.perform(get(path(id, 0)).header("Authorization", token("admin"))).andExpect(status().isBadRequest());
         mvc.perform(get(path(id, 2)).header("Authorization", token("alice"))).andExpect(status().isNotFound());
         assertThat(read("/api/v1/applications/" + id + "/rounds/1/diagram", "alice").toString()).contains("EVENT_WAIT", "ACTIVE");
+        // 等待外部事件时没有人工任务，诊断应说明实际等待，不能当作异常。
+        String diagnosis = "/api/v1/operations/approval-diagnoses?applicationId=" + id;
+        assertThat(read(diagnosis, "admin").path("items")).isEmpty();
+        assertThat(read(diagnosis + "&kind=WAITING", "admin").at("/items/0/reason").asText()).isEqualTo("EVENT");
     }
 
     private String contract() {

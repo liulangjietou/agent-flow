@@ -59,11 +59,11 @@ public class ExpenseAgentService {
         var task = handling.requireReadable(reportId, taskId, null); var actor = actors.actor();
         eligibility.requireActive(actor.tenantId(), actor.userId());
         var data = tools.preview(reportId, scope);
-        String target = configuration.targetDigest(ExpenseAgentRun.PROMPT_VERSION);
+        var target = configuration.target(ExpenseAgentRun.PROMPT_VERSION);
         String digest = AssistConfiguration.digest(json.write(Map.of("task", taskId, "owner", actor, "goal", task.context().goal(),
-                "applicationVersion", task.state().applicationVersion(), "financialVersion", task.state().financialVersion(), "scope", scope, "target", target, "data", data)));
+                "applicationVersion", task.state().applicationVersion(), "financialVersion", task.state().financialVersion(), "scope", scope, "target", target.digest(), "data", data)));
         return new Preview(task.context().goal(), scope, task.state().applicationVersion(), task.state().financialVersion(),
-                configuration.getProviderId(), configuration.modelFor(ExpenseAgentRun.PROMPT_VERSION), configuration.uri().getAuthority(), target, digest, data);
+                target.providerId(), target.model(), target.destination(), target.digest(), digest, data);
     }
     /** 一次明确授权建立持久循环；当前浏览器请求的原登录才可以成为后台执行身份。 */
     @Transactional
@@ -211,7 +211,7 @@ public class ExpenseAgentService {
 
     /** 租约覆盖首次调用与全部协议修复重试，避免重试期间被误判为中断。 */
     private int modelLeaseSeconds() {
-        return configuration.getTimeoutSeconds() * (1 + configuration.getInvalidOutputRepairAttempts()) + MODEL_LEASE_GRACE_SECONDS;
+        return configuration.timeoutSecondsFor(ExpenseAgentRun.PROMPT_VERSION) * (1 + configuration.getInvalidOutputRepairAttempts()) + MODEL_LEASE_GRACE_SECONDS;
     }
     private static View view(ExpenseAgentRun run) { var c = run.context(); return new View(c.id(), c.taskId(), c.reportId(), c.applicationVersion(), c.financialVersion(), c.scope(), c.deadline(), run.state()); }
     private static DomainException changed() { return new DomainException(ErrorCode.AGENT_INPUT_CHANGED, "Expense agent authorization or input changed"); }

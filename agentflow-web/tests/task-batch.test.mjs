@@ -34,6 +34,16 @@ test('预检核对原任务与申请绑定及当前允许动作，不可办理�
   assert.deepEqual(writes, [{ id: 'valid', input: { action: 'CLAIM', expectedVersion: 3, comment: '核对后领取' } }])
 })
 
+test('没有有效候选人的任务不能批量释放，其余任务照常办理', async () => {
+  const writes = []
+  const batch = new TaskBatch(async id => id === 'fixed' ? { ...task(id), assignee: 'manager', allowedActions: ['APPROVE', 'TRANSFER'] } : task(id),
+    async (id, input) => writes.push({ id, action: input.action }))
+  await batch.prepare('RELEASE', ['fixed', 'pool'].map(item))
+  assert.deepEqual(batch.rows.map(row => row.state), ['UNAVAILABLE', 'READY'])
+  await batch.execute('交还候选池')
+  assert.deepEqual(writes, [{ id: 'pool', action: 'RELEASE' }])
+})
+
 test('确认后固定名单与版本，独立冲突不撤销已成功项也不更新版本自动重试', async () => {
   const writes = [], selected = ['a', 'conflict', 'c'].map(item)
   const batch = new TaskBatch(async id => task(id), async (id, input) => {
@@ -99,7 +109,7 @@ test('实际请求响应丢失后只恢复原任务原键，恢复不发送批�
   try {
     globalThis.fetch = async (url, init) => {
       calls.push({ url, ...init }); if (calls.length === 1) throw new Error('lost')
-      return Response.json({ taskId: 'a', action: 'CLAIM', applicationStatus: 'IN_APPROVAL', version: 4 })
+      return Response.json({ taskId: 'a', action: 'CLAIM', applicationStatus: 'IN_APPROVAL', version: 4, auditEventId: 'audit' })
     }
     const batch = new TaskBatch(async id => task(id), api.taskAction)
     await batch.prepare('CLAIM', ['a', 'b'].map(item)); await batch.execute('核对后领取')
@@ -116,7 +126,7 @@ test('领取释放的 HTTP 200 空壳、串任务或错误版本不能计成功�
   globalThis.localStorage = { getItem: () => 'synthetic-batch-token' }
   for (const [index, invalid] of [{}, { taskId: 'other' }, { version: 3 }, { version: 5 }, { action: 'APPROVE' }, { applicationStatus: 'APPROVED' }].entries()) {
     const calls = []; bindAuthenticationActor({ tenantId: 'demo', userId: 'batch-invalid-' + index })
-    const valid = { taskId: 'a', action: 'RELEASE', version: 4, applicationStatus: 'IN_APPROVAL' }
+    const valid = { taskId: 'a', action: 'RELEASE', version: 4, applicationStatus: 'IN_APPROVAL', auditEventId: 'audit' }
     try {
       globalThis.fetch = async (_url, init) => { calls.push(init); return Response.json(calls.length === 1 ? (index === 0 ? {} : { ...valid, ...invalid }) : valid) }
       await assert.rejects(api.taskAction('a', { action: 'RELEASE', expectedVersion: 3, comment: '交还队列' }), e => e.code === 'RESPONSE_UNREADABLE')

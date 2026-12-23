@@ -14,8 +14,15 @@
               WHERE r.tenant_id = audit_event.tenant_id
                 AND (r.decision_audit_id = audit_event.event_id OR r.automatic_audit_id = audit_event.event_id)
           )
+          AND NOT EXISTS (
+              SELECT 1 FROM approval_application a
+              WHERE a.tenant_id = audit_event.tenant_id
+                AND a.id = audit_event.application_id
+                AND a.status = 'IN_APPROVAL'
+          )
         ORDER BY occurred_at ASC, id ASC
         LIMIT #{limit}
+        FOR UPDATE SKIP LOCKED
     </select>
 
     <insert id="insertArchive">

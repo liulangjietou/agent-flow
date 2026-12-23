@@ -63,6 +63,13 @@ public class LocalOrganizationDirectory
                 .filter(OrganizationPerson::canApprove).isPresent();
     }
 
+    /** 本地组织启用后，人员与本地组织规则都能列全；身份源角色仍取决于原身份源。 */
+    @Override
+    public boolean resolvable(String tenantId, Set<String> roles) {
+        if (repository.initialized(tenantId) && roles.stream().allMatch(role -> isLocalRule("role:" + role))) return true;
+        return demo.resolvable(tenantId, roles);
+    }
+
     @Override
     public List<String> approvers(String tenantId) {
         if (!repository.initialized(tenantId)) return demo.approvers(tenantId);

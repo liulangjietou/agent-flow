@@ -4,6 +4,8 @@
 
 管理员侧栏“审批运营”读取当前租户的提交轮次和真实待办。接口为 `GET /api/v1/operations/approvals`，仅允许 `ADMIN`，响应 `Cache-Control: no-store`；仅有 `PROCESS_ADMIN` 不获得全租户申请权限。
 
+页面上方的“需要处理的审批”逐份核对在审申请，口径和处理方法见[审批异常诊断](approval-diagnosis.md)，不受下方统计日期影响。
+
 ## 统计口径
 
 - `from` / `to` 按 UTC 提交日期、包含首尾筛选，结束日期不得晚于 UTC 今天；默认结束日期为今天，开始日期为结束日期减 29 天；最大 366 天。

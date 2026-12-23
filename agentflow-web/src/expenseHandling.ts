@@ -70,17 +70,48 @@ export function validateHandlingReceipt(value: unknown, path: string, body: stri
 }
 
 export const usageKinds = { SUMMARY: '审批摘要', DRAFT: '表单草稿', INVOICE: '票据抽取', EXPENSE_DRAFT: '费用行建议', PRECHECK_EXPLANATION: '预检解释', EXPENSE_RISK: '费用风险解释', HANDLING: '报销办理决策' } as const
-export interface AgentUsage { runId: string; kind: keyof typeof usageKinds; subjectId: string; queuedAt: string; startedAt: string; completedAt: string | null; queueMillis: number; executionMillis: number | null; outcome: string; providerId: string | null; modelVersion: string | null; promptVersion: string | null; usageStatus: 'REPORTED' | 'NOT_REPORTED' | 'INVALID'; inputTokens: number | null; outputTokens: number | null; totalTokens: number | null }
+export interface AgentUsage { runId: string; kind: keyof typeof usageKinds; subjectId: string; queuedAt: string; startedAt: string; completedAt: string | null; queueMillis: number; executionMillis: number | null; outcome: string; providerId: string | null; modelVersion: string | null; promptVersion: string | null; usageStatus: 'REPORTED' | 'NOT_REPORTED' | 'INVALID' | 'UNVERIFIED'; inputTokens: number | null; outputTokens: number | null; totalTokens: number | null; reasoningTokens: number | null; reasoningOutsideOutput: number | null }
+/** skipped 为同一页中无法读取、已略过的记录数。 */
+export type AgentUsageRows = AgentUsage[] & { skipped?: number }
 export const usageOutcomes: Record<string, string> = { IN_PROGRESS: '最终结果尚未记录', SUCCEEDED: '模型输出已通过格式检查', EXECUTION_FAILED: '执行异常', MODEL_TIMEOUT: '模型超时', MODEL_UNAVAILABLE: '模型不可用', INVALID_MODEL_OUTPUT: '输出校验失败', INPUT_UNAVAILABLE: '来源不可用' }
-/** 明确报告的零有效；未报告、记录中断和无效用量不能补零。 */
-export function readAgentUsage(value: unknown, subjectId?: string): AgentUsage[] {
-  if (!Array.isArray(value) || value.length > 100 || !value.every(row => object(row) && uuid(row.runId) && uuid(row.subjectId)
-      && (!subjectId || row.subjectId === subjectId) && has(usageKinds, row.kind) && has(usageOutcomes, row.outcome)
-      && time(row.queuedAt) && time(row.startedAt) && nonnegative(row.queueMillis)
-      && (row.outcome === 'IN_PROGRESS' ? row.completedAt === null && row.executionMillis === null : time(row.completedAt) && nonnegative(row.executionMillis))
-      && ['providerId', 'modelVersion', 'promptVersion'].every(key => row[key] === null || text(row[key]))
-      && (row.usageStatus === 'REPORTED' ? nonnegative(row.inputTokens) && nonnegative(row.outputTokens) && nonnegative(row.totalTokens)
-        && Number(row.inputTokens) + Number(row.outputTokens) === row.totalTokens
-        : ['NOT_REPORTED', 'INVALID'].includes(String(row.usageStatus)) && row.inputTokens === null && row.outputTokens === null && row.totalTokens === null))) throw unreadable()
-  return value as AgentUsage[]
+/** 数字与合计关系能够核对才展示；旧记录没有推理明细时只要求总计不小于输入加输出。 */
+function verifiedUsage(row: Record<string, unknown>) {
+  if (![row.inputTokens, row.outputTokens, row.totalTokens].every(nonnegative)) return false
+  const output = Number(row.outputTokens), outside = Number(row.totalTokens) - Number(row.inputTokens) - output
+  const reasoning = row.reasoningTokens ?? null, separate = row.reasoningOutsideOutput ?? null
+  if (outside < 0) return false
+  if (separate === null) return reasoning === null
+  return separate === outside && (reasoning === null || nonnegative(reasoning) && Number(reasoning) >= outside && Number(reasoning) <= outside + output)
+}
+/** 用量对不上时保留执行信息、清空数字；其余损坏的记录无法展示，返回空由调用方计数。 */
+function readUsageRow(row: unknown): AgentUsage | null {
+  if (!object(row) || !uuid(row.runId) || !uuid(row.subjectId) || !has(usageKinds, row.kind) || !has(usageOutcomes, row.outcome)
+    || !time(row.queuedAt) || !time(row.startedAt) || !nonnegative(row.queueMillis)
+    || !(row.outcome === 'IN_PROGRESS' ? row.completedAt === null && row.executionMillis === null : time(row.completedAt) && nonnegative(row.executionMillis))
+    || !['providerId', 'modelVersion', 'promptVersion'].every(key => row[key] === null || text(row[key]))) return null
+  const counts = ['inputTokens', 'outputTokens', 'totalTokens', 'reasoningTokens', 'reasoningOutsideOutput']
+  const unknown = Object.fromEntries(counts.map(key => [key, null]))
+  if (row.usageStatus === 'REPORTED') return { ...row, ...(verifiedUsage(row) ? { reasoningTokens: row.reasoningTokens ?? null, reasoningOutsideOutput: row.reasoningOutsideOutput ?? null } : { ...unknown, usageStatus: 'UNVERIFIED' }) } as unknown as AgentUsage
+  if (!['NOT_REPORTED', 'INVALID'].includes(String(row.usageStatus)) || counts.some(key => (row[key] ?? null) !== null)) return null
+  return { ...row, ...unknown } as unknown as AgentUsage
+}
+/** 明确报告的零有效；未报告、记录中断和无效用量不能补零。单行异常不影响其他记录，跨单或整页损坏仍拒绝。 */
+export function readAgentUsage(value: unknown, subjectId?: string): AgentUsageRows {
+  if (!Array.isArray(value) || value.length > 100 || subjectId && value.some(row => object(row) && row.subjectId !== subjectId)) throw unreadable()
+  const rows: AgentUsageRows = value.map(readUsageRow).filter(row => row !== null)
+  if (value.length && !rows.length) throw unreadable()
+  if (rows.length < value.length) rows.skipped = value.length - rows.length
+  return rows
+}
+/** 说明推理量是否已计入输出；旧记录只说明差额，不推断来源。 */
+export function tokenUsageText(row: AgentUsage): string {
+  if (row.usageStatus !== 'REPORTED') return '用量未知：' + { INVALID: '供应商用量未通过校验', UNVERIFIED: '各项数字对不上，未采用', NOT_REPORTED: '未取得可用回执' }[row.usageStatus]
+  const base = `输入 ${row.inputTokens} / 输出 ${row.outputTokens} / 总计 ${row.totalTokens} tokens`, reasoning = row.reasoningTokens, outside = row.reasoningOutsideOutput
+  if (outside === null) {
+    const rest = row.totalTokens! - row.inputTokens! - row.outputTokens!
+    return rest ? `${base}；总计比输入与输出之和多 ${rest}，原记录没有明细` : base
+  }
+  if (reasoning === null) return outside ? `${base}；至少有 ${outside} 推理未计入输出，推理总量未知` : base
+  if (!reasoning) return base
+  return `${base}；推理 ${reasoning}，` + (outside === 0 ? '已计入输出' : outside === reasoning ? '未计入输出' : `其中 ${outside} 未计入输出`)
 }

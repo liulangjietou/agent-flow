@@ -2,6 +2,7 @@ package io.agentflow.form;
 
 import io.agentflow.common.DomainException;
 import io.agentflow.common.ErrorCode;
+import io.agentflow.definition.ConditionFields;
 import io.agentflow.definition.ConditionParser;
 import io.agentflow.definition.DefinitionModels.ConditionAst;
 import io.agentflow.definition.DefinitionModels.EvaluationContext;
@@ -60,6 +61,20 @@ final class FormRules {
             // 合计会间接暴露原值，敏感来源的结果必须同样标为敏感。
             if (restricted && !Boolean.TRUE.equals(field.sensitive())) throw invalid(field, "Calculation from restricted fields must be marked sensitive");
         }
+    }
+
+    /** 引用只能指向前面的字段，因此按顺序累加即可得到间接依赖。 */
+    static Map<String, Set<String>> dependencies(List<Field> fields) {
+        var result = new LinkedHashMap<String, Set<String>>();
+        for (var field : fields) {
+            var direct = new LinkedHashSet<String>();
+            if (field.visibleWhen() != null) direct.addAll(ConditionFields.of(condition(field)));
+            if (field.calculation() != null) field.calculation().operands().forEach(operand -> direct.add(operand.split("\\.", 2)[0]));
+            var all = new LinkedHashSet<>(direct);
+            direct.forEach(key -> all.addAll(result.getOrDefault(key, Set.of())));
+            result.put(field.key(), all);
+        }
+        return result;
     }
 
     /** 清除不适用字段并重算结果；尚未填对的值按未填写处理，由字段校验另行报错。 */

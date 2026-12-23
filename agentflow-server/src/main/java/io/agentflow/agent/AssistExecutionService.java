@@ -24,6 +24,7 @@ import java.util.UUID;
  */
 @Service
 public class AssistExecutionService {
+    private static final long LEASE_GRACE_SECONDS = 30;
     private final ApprovalApplicationFacade applications;
     private final ApplicationRepository applicationRepository;
     private final CurrentActor actors;
@@ -58,12 +59,13 @@ public class AssistExecutionService {
     public InputOptions input(UUID applicationId, String taskId) {
         var application = applications.get(applicationId);
         inputs.requireDecision(application, taskId, actors.actor());
-        String unavailable = null;
-        try { configuration.requireAvailable(); } catch (DomainException failure) { unavailable = failure.code(); }
-        return new InputOptions(application.version(), unavailable == null, unavailable,
-                unavailable == null ? configuration.getProviderId() : null, unavailable == null ? configuration.modelFor(AssistConfiguration.PROMPT_VERSION) : null,
-                unavailable == null ? configuration.uri().getAuthority() : null,
-                unavailable == null ? configuration.targetDigest() : null, inputs.available(application, application.roundNo()));
+        String unavailable = null; AssistConfiguration.Target target = null;
+        try { configuration.requireAvailable(); target = configuration.target(AssistConfiguration.PROMPT_VERSION); }
+        catch (DomainException failure) { unavailable = failure.code(); }
+        return new InputOptions(application.version(), target != null, unavailable,
+                target == null ? null : target.providerId(), target == null ? null : target.model(),
+                target == null ? null : target.destination(), target == null ? null : target.digest(),
+                inputs.available(application, application.roundNo()));
     }
 
     /** 幂等层只保存不含正文的运行回执，回放不会返回已失权的摘要或来源。 */
@@ -151,7 +153,7 @@ public class AssistExecutionService {
             if (application.roundNo() != run.input().roundNo() || !tenant.equals(job.requester().tenantId())) throw notFound();
             inputs.requireDecision(application, job.taskId(), job.requester());
         } catch (DomainException unavailable) { finishFailure(run, AssistRun.Failure.INPUT_UNAVAILABLE, now); return null; }
-        jobs.lease(tenant, id, now.plusSeconds(configuration.getTimeoutSeconds() + 30L));
+        jobs.lease(tenant, id, now.plusSeconds(configuration.timeoutSecondsFor(AssistConfiguration.PROMPT_VERSION) + LEASE_GRACE_SECONDS));
         return job;
     }
 

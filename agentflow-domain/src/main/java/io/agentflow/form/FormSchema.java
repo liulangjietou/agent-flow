@@ -76,16 +76,27 @@ public record FormSchema(int schemaVersion, List<Field> fields) {
     /** 提交时同时校验类型、范围、字段白名单和必填完整性，返回内容的含义与草稿校验一致。 */
     public Map<String, Object> validateSubmission(Map<String, Object> payload) { return validate(payload, true); }
 
+    /** 流程授权给节点填写的字段，不论当前内容下是否适用。 */
+    public List<Field> grantedFields(String nodeId) { return fields.stream().filter(field -> field.editableAt(nodeId)).toList(); }
+
     /** 当前内容下节点可以填写的字段，不含显示条件未满足的字段。 */
     public List<Field> editableFields(String nodeId, Map<String, Object> payload) {
         var inapplicable = FormRules.present(fields) ? FormRules.apply(fields, fieldTypes(), payload).inapplicable() : Set.<String>of();
-        return fields.stream().filter(field -> field.editableAt(nodeId) && !inapplicable.contains(field.key())).toList();
+        return grantedFields(nodeId).stream().filter(field -> !inapplicable.contains(field.key())).toList();
     }
 
     /** 审批节点填写已授权字段后应保存的完整内容。 */
     public Map<String, Object> fillAtNode(String nodeId, Map<String, Object> current, Map<String, Object> changes) {
         return FieldFilling.fill(this, nodeId, current, changes);
     }
+
+    /** 节点拟修改内容应用显示条件和自动计算后的结果，不校验、不保存；供保存前判断哪些字段适用。 */
+    public Map<String, Object> proposeAtNode(String nodeId, Map<String, Object> current, Map<String, Object> changes) {
+        return FieldFilling.propose(this, nodeId, current, changes);
+    }
+
+    /** 每个字段的显示条件和自动计算直接或间接依赖的顶层字段，不含自身。 */
+    public Map<String, Set<String>> dependencies() { return FormRules.dependencies(fields); }
 
     /** 返回领域求值器与引擎共同使用的可信类型映射。 */
     public Map<String, String> fieldTypes() {

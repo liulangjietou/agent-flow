@@ -13,13 +13,13 @@ import java.util.List;
  */
 @Mapper
 public interface AuditRetentionMapper {
-    /** 查询早于截止时刻的一批热表审计记录。 */
+    /** 锁定一批早于截止时刻的热表审计记录；在审申请和预算复核引用的事件留在热表，其他归档正在处理的行直接跳过。 */
     List<SqlRow> findExpiredBatch(
             @Param("tenantId") String tenantId,
             @Param("cutoff") Timestamp cutoff,
             @Param("limit") int limit);
 
-    /** 将审计事实写入归档表（按主键去重防重跑冲突）。 */
+    /** 将审计事实写入归档表；归档表已有同一事件说明两侧数据不一致，按唯一约束失败并回滚整批。 */
     int insertArchive(
             @Param("id") String id,
             @Param("tenantId") String tenantId,
