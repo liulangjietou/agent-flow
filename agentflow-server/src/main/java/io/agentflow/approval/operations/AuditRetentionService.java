@@ -26,7 +26,7 @@ import java.util.UUID;
 
 /**
  * 审计事件分批留存归档治理服务：每批使用独立短事务将超期热表审计原子搬迁至 audit_event_archive，
- * 既避免大事务锁表，又不销毁原始审计事实。
+ * 既避免大事务锁表，又不销毁原始审计事实。在审申请的事件留在热表；已归档事件通过 audit_event_history 继续参与历史查询。
  * @author owlzhangfq@gmail.com
  */
 @Service
@@ -116,7 +116,7 @@ public class AuditRetentionService {
         return new RunRecord(runId, cutoff, moved, admin.userId(), now);
     }
 
-    /** 分批短事务将早于 cutoff 的审计记录从 audit_event 搬迁至 audit_event_archive。 */
+    /** 分批短事务将早于 cutoff 的审计记录从 audit_event 搬迁至 audit_event_archive；手动、定时和多实例同时运行时各自处理不同的行。 */
     public int archiveBatches(String tenantId, Instant cutoff, Instant archivedAt) {
         int total = 0;
         Timestamp cutoffTs = Timestamp.from(cutoff);

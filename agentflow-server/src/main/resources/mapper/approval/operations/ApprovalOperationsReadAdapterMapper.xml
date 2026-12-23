@@ -111,7 +111,7 @@
         ), classified AS (
             SELECT CASE
                 WHEN h.END_TIME_ IS NULL THEN 'UNFINISHED'
-                WHEN NOT EXISTS (SELECT 1 FROM audit_event e WHERE e.tenant_id=r.tenant_id
+                WHEN NOT EXISTS (SELECT 1 FROM audit_event_history e WHERE e.tenant_id=r.tenant_id
                     AND e.application_id=r.application_id AND e.aggregate_type='Task' AND e.aggregate_id=h.ID_
                     AND e.action IN ('APPROVE','RETURN','REJECT','VOTE_REJECT','RETURN_TO_NODE'))
                     THEN CASE WHEN h.DELETE_REASON_ IS NOT NULL AND h.DELETE_REASON_&lt;&gt;'completed'
