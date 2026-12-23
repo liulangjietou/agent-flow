@@ -58,7 +58,7 @@ public class DefinitionController {
         var validation = canManageDefinitions(actor)
                 ? service.inspect(actor.tenantId(), request.graph(), request.formSchema(), request.key())
                 : service.inspect(request.graph(), request.formSchema(), request.key());
-        return new ValidationResponse(validation.errors(), validation.branchDiagnostics());
+        return new ValidationResponse(validation.errors(), validation.branchDiagnostics(), validation.health().findings(), validation.health().samples());
     }
 
     /** 只读地将旧条件转换为等价新版表达式，结果仍须由既有草稿用例保存。 */
@@ -240,7 +240,8 @@ public class DefinitionController {
      * 校验结果。
      * @author owlzhangfq@gmail.com
      */
-    public record ValidationResponse(List<String> errors, List<BranchCoverageAnalyzer.Diagnostic> branchDiagnostics) { }
+    public record ValidationResponse(List<String> errors, List<BranchCoverageAnalyzer.Diagnostic> branchDiagnostics,
+                                     List<DefinitionHealthCheck.Finding> findings, List<BranchCoverageAnalyzer.Sample> branchSamples) { }
     /**
      * 模拟输入。
      * @author owlzhangfq@gmail.com

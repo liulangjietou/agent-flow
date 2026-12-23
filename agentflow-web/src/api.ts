@@ -58,6 +58,7 @@ import type { ApplicationComment, CommentDraft, CommentPage, CommentQuery } from
 import { readCommentMentionPage, validateCommentReceipt, type CommentMentionFilter, type CommentMentionPage } from './commentMentions.js'
 import type { OperationsFilter, OperationsReport } from './approvalOperations'
 import type { DiagnosisFilter, DiagnosisPage } from './approvalDiagnosis'
+import type { BranchSample, HealthFinding } from './definitionHealth'
 import type { FinancialFilter } from './expenseFinancialReporting'
 import type { AssigneeOption } from './definitionAssignees'
 import type { FormAssigneeOption } from './formAssignees'
@@ -128,7 +129,7 @@ export interface BranchDiagnostic {
   gatewayId: string; field: string; edgeIds: string[]; sampleValue?: string | null; missingValue: boolean
 }
 /** 发布就绪检查同时返回阻断规则码与可定位的分支诊断。@author owlzhangfq@gmail.com */
-export interface ValidationResult { errors: string[]; branchDiagnostics: BranchDiagnostic[] }
+export interface ValidationResult { errors: string[]; branchDiagnostics: BranchDiagnostic[]; findings?: HealthFinding[]; branchSamples?: BranchSample[] }
 /** 服务端保存的发布事实；旧版本可能缺少完整记录。@author owlzhangfq@gmail.com */
 export interface PublicationResponse {
   recorded: boolean

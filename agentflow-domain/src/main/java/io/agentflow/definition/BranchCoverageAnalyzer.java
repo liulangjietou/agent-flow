@@ -13,6 +13,8 @@ import static io.agentflow.definition.DefinitionModels.*;
  */
 public final class BranchCoverageAnalyzer {
     private static final long MAX_COMPARISON_EVALUATIONS = 250_000;
+    /** 逐项列出的阈值上限；更多阈值的列表已不便人工核对。 */
+    private static final int MAX_SAMPLED_BOUNDARIES = 20;
     private static final BigInteger MAX_UNSCALED = BigInteger.TEN.pow(FormSchema.MAX_DECIMAL_PRECISION).subtract(BigInteger.ONE);
 
     /** 对已通过结构及类型校验的图给出可复现的分支诊断。 */
@@ -28,33 +30,63 @@ public final class BranchCoverageAnalyzer {
         return List.copyOf(result);
     }
 
+    /**
+     * 单一数字字段网关在每个阈值及其两侧的实际走向；按运行时同样的顺序取第一条命中分支。
+     * 条件不可分析或阈值过多时返回空列表，由调用方提示补充样本。
+     */
+    List<Sample> samples(Graph graph, FormSchema schema, String gateway) {
+        var outgoing = graph.edges().stream().filter(edge -> edge.source().equals(gateway)).toList();
+        var numeric = numeric(outgoing, graph.conditionLanguageVersion(), schema);
+        if (numeric == null || numeric.boundaries().size() > MAX_SAMPLED_BOUNDARIES) return List.of();
+        String fallback = outgoing.stream().filter(Edge::defaultBranch).map(Edge::id).findFirst().orElse(null);
+        var result = new ArrayList<Sample>();
+        for (BigDecimal value : numeric.values()) {
+            var matched = numeric.matched(canonical(value), false);
+            result.add(new Sample(gateway, numeric.field().key(), canonical(value), false, matched.isEmpty() ? fallback : matched.get(0)));
+        }
+        if (!numeric.field().required() || numeric.field().visibleWhen() != null) {
+            var matched = numeric.matched(null, true);
+            result.add(new Sample(gateway, numeric.field().key(), null, true, matched.isEmpty() ? fallback : matched.get(0)));
+        }
+        return List.copyOf(result);
+    }
+
     private List<Diagnostic> analyzeGateway(String gateway, List<Edge> outgoing, int version, FormSchema schema) {
         boolean fallback = outgoing.stream().anyMatch(Edge::defaultBranch);
+        var numeric = numeric(outgoing, version, schema);
+        if (numeric == null) return unproven(gateway, fallback);
+        Map<Signature, Diagnostic> issues = new LinkedHashMap<>();
+        for (BigDecimal value : numeric.values()) diagnose(canonical(value), false, gateway, numeric, fallback, issues);
+        if (!numeric.field().required()) diagnose(null, true, gateway, numeric, fallback, issues);
+        return List.copyOf(issues.values());
+    }
+
+    /** 仅在全部条件只引用同一个数字字段时可以穷尽；否则返回 null。 */
+    private Numeric numeric(List<Edge> outgoing, int version, FormSchema schema) {
+        if (schema == null) return null;
         List<Edge> branches = outgoing.stream().filter(edge -> !edge.defaultBranch()).toList();
-        if (schema == null) return unproven(gateway, fallback);
         ConditionParser parser = new ConditionParser();
         List<ConditionAst> conditions = branches.stream().map(edge -> parser.parse(edge.condition(), version)).toList();
         Set<String> fields = new HashSet<>();
         int comparisons = conditions.stream().mapToInt(condition -> inspect(condition, fields)).sum();
-        if (fields.size() != 1) return unproven(gateway, fallback);
+        if (fields.size() != 1) return null;
         FormSchema.Field field = schema.fields().stream().filter(candidate -> fields.contains(candidate.key())).findFirst().orElse(null);
-        if (field == null || field.type() != FormSchema.FieldType.NUMBER) return unproven(gateway, fallback);
+        if (field == null || field.type() != FormSchema.FieldType.NUMBER) return null;
         NavigableSet<BigDecimal> boundaries = new TreeSet<>();
         conditions.forEach(condition -> boundaries(condition, boundaries));
         if (field.minimum() != null) boundaries.add(FormSchema.decimal(field.minimum()));
         if (field.maximum() != null) boundaries.add(FormSchema.decimal(field.maximum()));
         // 每个边界点及相邻开区间内，所有比较项的真值恒定，无需展开为指数级逻辑组合。
-        if ((2L * boundaries.size() + 1) * comparisons > MAX_COMPARISON_EVALUATIONS) return unproven(gateway, fallback);
-        Map<Signature, Diagnostic> issues = new LinkedHashMap<>();
+        if ((2L * boundaries.size() + 1) * comparisons > MAX_COMPARISON_EVALUATIONS) return null;
+        List<BigDecimal> values = new ArrayList<>();
         BigDecimal previous = null;
         for (BigDecimal boundary : boundaries) {
-            probe(interior(previous, boundary), field, gateway, branches, conditions, fallback, issues);
-            probe(boundary, field, gateway, branches, conditions, fallback, issues);
+            submittable(interior(previous, boundary), field, values);
+            submittable(boundary, field, values);
             previous = boundary;
         }
-        probe(interior(previous, null), field, gateway, branches, conditions, fallback, issues);
-        if (!field.required()) diagnose(null, true, field.key(), gateway, branches, conditions, fallback, issues);
-        return List.copyOf(issues.values());
+        submittable(interior(previous, null), field, values);
+        return new Numeric(field, branches, conditions, boundaries, values);
     }
 
     private int inspect(ConditionAst ast, Set<String> fields) {
@@ -73,30 +105,23 @@ public final class BranchCoverageAnalyzer {
         else if (ast instanceof Logical logical) logical.terms().forEach(term -> boundaries(term, values));
     }
 
-    private void probe(BigDecimal value, FormSchema.Field field, String gateway, List<Edge> branches,
-                       List<ConditionAst> conditions, boolean fallback, Map<Signature, Diagnostic> issues) {
+    /** 只保留可提交的数据，表单范围以外的数学空隙不是业务遗漏。 */
+    private void submittable(BigDecimal value, FormSchema.Field field, List<BigDecimal> values) {
         if (value == null) return;
-        String text = canonical(value);
-        // 只报告可提交的数据，表单范围以外的数学空隙不是业务遗漏。
-        try { FormSchema.decimal(text); } catch (IllegalArgumentException outsidePrecision) { return; }
+        try { FormSchema.decimal(canonical(value)); } catch (IllegalArgumentException outsidePrecision) { return; }
         if (field.minimum() != null && value.compareTo(FormSchema.decimal(field.minimum())) < 0
                 || field.maximum() != null && value.compareTo(FormSchema.decimal(field.maximum())) > 0) return;
-        diagnose(text, false, field.key(), gateway, branches, conditions, fallback, issues);
+        values.add(value);
     }
 
-    private void diagnose(String value, boolean missing, String field, String gateway, List<Edge> branches,
-                          List<ConditionAst> conditions, boolean fallback, Map<Signature, Diagnostic> issues) {
-        EvaluationContext context = new EvaluationContext(missing ? Map.of() : Map.of(field, value), Map.of(field, "NUMBER"));
-        List<String> matched = new ArrayList<>();
-        for (int index = 0; index < conditions.size(); index++) {
-            if (conditions.get(index).evaluate(context)) matched.add(branches.get(index).id());
-        }
+    private void diagnose(String value, boolean missing, String gateway, Numeric numeric, boolean fallback, Map<Signature, Diagnostic> issues) {
+        List<String> matched = numeric.matched(value, missing);
         if (matched.isEmpty() && !fallback) {
             var key = new Signature(Code.BRANCH_COVERAGE_GAP, List.of(), missing);
-            issues.putIfAbsent(key, new Diagnostic(Severity.ERROR, key.code(), gateway, field, List.of(), value, missing));
+            issues.putIfAbsent(key, new Diagnostic(Severity.ERROR, key.code(), gateway, numeric.field().key(), List.of(), value, missing));
         } else if (matched.size() > 1) {
             var key = new Signature(Code.BRANCH_OVERLAP, List.copyOf(matched), missing);
-            issues.putIfAbsent(key, new Diagnostic(Severity.WARNING, key.code(), gateway, field, matched, value, missing));
+            issues.putIfAbsent(key, new Diagnostic(Severity.WARNING, key.code(), gateway, numeric.field().key(), matched, value, missing));
         }
     }
 
@@ -124,6 +149,25 @@ public final class BranchCoverageAnalyzer {
     }
 
     private String canonical(BigDecimal number) { return number.stripTrailingZeros().toPlainString(); }
+
+    /**
+     * 可穷尽分析的数字网关；values 覆盖每个阈值及相邻区间。
+     * @author owlzhangfq@gmail.com
+     */
+    private record Numeric(FormSchema.Field field, List<Edge> branches, List<ConditionAst> conditions, Set<BigDecimal> boundaries, List<BigDecimal> values) {
+        private List<String> matched(String value, boolean missing) {
+            EvaluationContext context = new EvaluationContext(missing ? Map.of() : Map.of(field.key(), value), Map.of(field.key(), "NUMBER"));
+            List<String> result = new ArrayList<>();
+            for (int index = 0; index < conditions.size(); index++) if (conditions.get(index).evaluate(context)) result.add(branches.get(index).id());
+            return result;
+        }
+    }
+
+    /**
+     * 一个样例值实际进入的连线；edgeId 为空表示没有分支可走。
+     * @author owlzhangfq@gmail.com
+     */
+    public record Sample(String gatewayId, String field, String value, boolean missingValue, String edgeId) { }
 
     /**
      * 每组同时命中的分支只报告一个精确反例，避免重复淹没校验面板。

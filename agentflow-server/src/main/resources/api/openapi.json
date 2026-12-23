@@ -4326,7 +4326,7 @@
           "流程设计"
         ],
         "summary": "校验流程设计",
-        "description": "只读，不创建草稿。HTTP 200 的 errors 数组非空表示设计未通过；结构/表单解码失败可为 422。 管理员同时检查身份源中是否存在有效审批人；普通用户只检查结构，不开放账号存在性探测。 分支覆盖遗漏且无默认分支时为阻断错误，重叠或无法证明覆盖时为提醒；返回 branchDiagnostics 精确示例。草稿保存仍只要求结构与类型合法，发布重新执行完整检查。 节点和连线标识共享唯一空间，冲突返回 NODE_EDGE_ID_CONFLICT:标识；可选 key 与图元素冲突返回 PROCESS_KEY_CONFLICT:标识。创建、更新与发布始终使用实际流程标识复核。",
+        "description": "只读，不创建草稿。HTTP 200 的 errors 数组非空表示设计未通过；结构/表单解码失败可为 422。 管理员同时检查身份源中是否存在有效审批人；普通用户只检查结构，不开放账号存在性探测。 分支覆盖遗漏且无默认分支时为阻断错误，重叠或无法证明覆盖时为提醒；返回 branchDiagnostics 精确示例。草稿保存仍只要求结构与类型合法，发布重新执行完整检查。 节点和连线标识共享唯一空间，冲突返回 NODE_EDGE_ID_CONFLICT:标识；可选 key 与图元素冲突返回 PROCESS_KEY_CONFLICT:标识。创建、更新与发布始终使用实际流程标识复核。 findings 把同一结果整理为可定位的体检项：BLOCKING 与 errors 一一对应并阻止发布，WARNING 和 UNVERIFIED 只提醒；branchSamples 列出单一数字字段网关在每个阈值及其两侧的实际走向。",
         "x-access": "当前已登录账号",
         "x-idempotency": false,
         "responses": {
@@ -65610,12 +65610,123 @@
             "items": {
               "$ref": "#/components/schemas/BranchDiagnostic"
             }
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DefinitionHealthFinding"
+            }
+          },
+          "branchSamples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DefinitionBranchSample"
+            }
           }
         },
         "required": [
           "errors",
-          "branchDiagnostics"
+          "branchDiagnostics",
+          "findings",
+          "branchSamples"
         ]
+      },
+      "DefinitionHealthFinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "level",
+          "rule",
+          "relatedIds",
+          "missingValue"
+        ],
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "BLOCKING",
+              "WARNING",
+              "UNVERIFIED"
+            ]
+          },
+          "rule": {
+            "type": "string",
+            "description": "稳定的规则编号，与 errors 中的错误码一致"
+          },
+          "targetId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "关联的节点或连线"
+          },
+          "fieldKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "关联的表单字段"
+          },
+          "relatedIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "相关的节点、连线或字段标识"
+          },
+          "sampleValue": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "触发条件的精确示例值"
+          },
+          "missingValue": {
+            "type": "boolean",
+            "description": "触发条件为字段未填写"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "语法错误的字符位置、风险规则标识等补充信息"
+          }
+        }
+      },
+      "DefinitionBranchSample": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "gatewayId",
+          "field",
+          "missingValue"
+        ],
+        "properties": {
+          "gatewayId": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "精确数值，未填写时不返回"
+          },
+          "missingValue": {
+            "type": "boolean"
+          },
+          "edgeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "实际进入的连线；没有分支可走时不返回"
+          }
+        }
       },
       "PublishRequest": {
         "type": "object",

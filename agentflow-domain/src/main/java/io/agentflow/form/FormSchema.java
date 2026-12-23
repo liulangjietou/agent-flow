@@ -95,6 +95,9 @@ public record FormSchema(int schemaVersion, List<Field> fields) {
         return FieldFilling.propose(this, nodeId, current, changes);
     }
 
+    /** 每个字段的显示条件和自动计算直接或间接依赖的顶层字段，不含自身。 */
+    public Map<String, Set<String>> dependencies() { return FormRules.dependencies(fields); }
+
     /** 返回领域求值器与引擎共同使用的可信类型映射。 */
     public Map<String, String> fieldTypes() {
         Map<String, String> types = new LinkedHashMap<>();

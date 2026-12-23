@@ -52,7 +52,7 @@ import type { EventBinding } from './events'
 import { writeSplitRule, writeSplitGateway, type SplitRuleFields } from './expenseSplitPolicy'
 import { assigneeLabel } from './definitionAssignees'
 import { approvalPolicyLabel, isCountersignMode } from './approvalPolicy'
-import { simulationIssue } from './definitionSimulation'
+import { healthFindings } from './definitionHealth'
 import type { DefinitionAvailabilityInput } from './api'
 import { DraftAutosave } from './draftAutosave'
 import type { GraphNode } from './api'
@@ -73,7 +73,7 @@ const AccountMappingManager = defineAsyncComponent(() => import('./components/Ac
 const ExpenseConfigurationManager = defineAsyncComponent(() => import('./components/ExpenseConfigurationManager.vue'))
 const DefinitionNotificationTexts = defineAsyncComponent(() => import('./components/DefinitionNotificationTexts.vue'))
 const ApplicationRecord = defineAsyncComponent(() => import('./components/ApplicationRecord.vue'))
-const BranchDiagnostics = defineAsyncComponent(() => import('./components/BranchDiagnostics.vue'))
+const DefinitionHealth = defineAsyncComponent(() => import('./components/DefinitionHealth.vue'))
 const ApplicationSearch = defineAsyncComponent(() => import('./components/ApplicationSearch.vue'))
 const IntegrationWorkspace = defineAsyncComponent(() => import('./components/IntegrationWorkspace.vue'))
 const AuditSearch = defineAsyncComponent(() => import('./components/AuditSearch.vue'))
@@ -276,15 +276,14 @@ const validationOpened = ref(false)
 const validation = reactive(new DesignerValidation(api.validateDefinition))
 let validationTimer: ReturnType<typeof setTimeout> | undefined
 const validationErrors = computed(() => validation.result?.errors ?? [])
-const branchDiagnostics = computed(() => validation.result?.branchDiagnostics ?? [])
-const validationOtherErrors = computed(() => validationErrors.value.filter(error => !error.startsWith('BRANCH_COVERAGE_GAP:')))
-const validationNodeIds = computed(() => [...new Set(validationErrors.value.map(error => {
-  const target = simulationIssue(error).target
+const validationFindings = computed(() => healthFindings(validation.result))
+const validationNodeIds = computed(() => [...new Set(validationFindings.value.filter(item => item.level === 'BLOCKING').map(item => {
+  const target = item.targetId ?? ''
   return nodes.value.some(node => node.id === target) ? target : edges.value.find(edge => edge.id === target)?.source ?? ''
 }).filter(Boolean))])
 const validationMessage = computed(() => validation.loading ? '正在检查最新设计…' : validation.error
   || (validation.result ? validationErrors.value.length ? `发现 ${validationErrors.value.length} 项阻断问题。`
-    : branchDiagnostics.value.length ? `未发现阻断错误，有 ${branchDiagnostics.value.length} 项提醒，请核对业务规则。` : '服务端校验通过。'
+    : validationFindings.value.length ? `未发现阻断错误，有 ${validationFindings.value.length} 项警告或待验证，请核对业务规则。` : '服务端校验通过。'
     : validationOpened.value ? '内容已修改，正在等待重新校验。' : '尚未校验，发布前将运行服务端校验。'))
 const newApplicationOpen = ref(false)
 const applicationDialog = ref<HTMLElement | null>(null)
@@ -925,6 +924,12 @@ async function locateDesignTarget(id: string) {
     ? Array.from(document.querySelectorAll<HTMLElement>('[data-quick-node]')).find(item => item.dataset.quickNode === nodeId)
     : Array.from(canvas.value?.querySelectorAll<HTMLElement>('[data-node-id]') ?? []).find(item => item.dataset.nodeId === nodeId)
   target?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
+}
+/** 表单编辑器按字段标识标出卡片，定位后焦点落在该字段的首个输入框。 */
+function locateFormField(key: string) {
+  const card = Array.from(document.querySelectorAll<HTMLElement>('[data-field-key]')).find(item => item.dataset.fieldKey === key)
+  card?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  card?.querySelector<HTMLElement>('input, select, textarea')?.focus({ preventScroll: true })
 }
 async function upgradeConditions() {
   if (editorLocked.value || !canManageDefinitions.value || conditionLanguageVersion.value !== 1) return
@@ -1926,8 +1931,8 @@ onUnmounted(() => { stopRouteGuard(); sessionKeeper.stop(); workspaceEvents.disc
           <FormSchemaEditor v-model="definitionFormSchema" :scope-key="canManageDefinitions ? actorScope + ':' + definitionId + ':' + definitionKey : ''" :approval-nodes="nodes.filter(node => ['USER_TASK', 'COPY', 'SUB_PROCESS', 'SERVICE_TASK'].includes(node.type))" :disabled="editorLocked || !canManageDefinitions" @before-change="remember" />
           <section class="designer-validation" aria-label="流程校验" :aria-busy="validation.loading">
             <div class="validation-strip" :class="{ invalid: validationErrors.length || validation.error }"><span>●</span><span role="status">{{ validationMessage }}</span><button v-if="validationOpened" type="button" class="secondary" @click="clearValidation(true)">收起校验</button></div>
-            <template v-if="validationOpened"><p class="validation-live-help">修改后自动重新检查。提醒不阻止发布，分支执行顺序保持不变。</p><ul v-if="validationOtherErrors.length"><li v-for="error in validationOtherErrors" :key="error">{{ simulationIssue(error).label }}<button v-if="simulationIssue(error).target" type="button" class="secondary" @click="locateDesignTarget(simulationIssue(error).target)">定位 {{ simulationIssue(error).target }}</button></li></ul>
-              <BranchDiagnostics :items="branchDiagnostics" :graph="quickGraph" :form-schema="definitionFormSchema" locatable @locate="locateDesignTarget" />
+            <template v-if="validationOpened"><p class="validation-live-help">修改后自动重新检查。只有阻断项会阻止发布，发布时服务端按最新修订重新检查。</p>
+              <DefinitionHealth :findings="validationFindings" :samples="validation.result?.branchSamples" :graph="quickGraph" :form-schema="definitionFormSchema" locatable @locate="locateDesignTarget" @field="locateFormField" />
             </template>
           </section>
         </section>

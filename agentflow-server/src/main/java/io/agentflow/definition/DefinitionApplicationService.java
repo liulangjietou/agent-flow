@@ -35,6 +35,7 @@ public class DefinitionApplicationService {
     private final ServiceTaskBindings serviceTasks;
     private final DefinitionValidator validator = new DefinitionValidator();
     private final BranchCoverageAnalyzer coverage = new BranchCoverageAnalyzer();
+    private final DefinitionHealthCheck health = new DefinitionHealthCheck();
     private final DefinitionSimulator simulator = new DefinitionSimulator();
     private final DefinitionDiffService differences = new DefinitionDiffService();
 
@@ -82,14 +83,15 @@ public class DefinitionApplicationService {
 
     private Validation inspectStructure(Graph graph, FormSchema formSchema, String processKey) {
         List<String> errors = validator.validate(graph, formSchema, processKey);
-        if (!errors.isEmpty()) return new Validation(errors, List.of());
+        if (!errors.isEmpty()) return new Validation(errors, List.of(), health.blocked(graph, formSchema, errors));
         var diagnostics = coverage.analyze(graph, formSchema);
         // 申请只能由审批动作批准；没有人工审批的完成路径会让实例结束而申请停在审批中，因此不能发布。
         var unapprovedEnds = DefinitionApprovalPaths.endsWithoutApproval(graph).stream()
                 .map(end -> ErrorCode.APPROVAL_PATH_REQUIRED.name() + ":" + end);
         var routingErrors = diagnostics.stream().filter(issue -> issue.severity() == BranchCoverageAnalyzer.Severity.ERROR)
                 .map(issue -> issue.code().name() + ":" + issue.gatewayId()).distinct();
-        return new Validation(Stream.concat(unapprovedEnds, routingErrors).toList(), diagnostics);
+        var blocking = Stream.concat(unapprovedEnds, routingErrors).toList();
+        return new Validation(blocking, diagnostics, health.check(graph, formSchema, blocking, diagnostics, null));
     }
 
     /** 发布检查在纯领域结果之外核对当前租户审批人、固定日历修订及事件契约。 */
@@ -103,14 +105,15 @@ public class DefinitionApplicationService {
         if (!result.errors().isEmpty()) return result;
         var errors = new java.util.ArrayList<>(references.inspect(tenantId, graph, formSchema));
         errors.addAll(subprocesses.inspect(tenantId, graph, formSchema));
-        return new Validation(errors, result.branchDiagnostics());
+        // 名单与发布检查取自同一租户目录，只在同一次检查内使用，不写入流程。
+        return new Validation(errors, result.branchDiagnostics(), health.check(graph, formSchema, errors, result.branchDiagnostics(), references.approvers(tenantId)));
     }
 
     /**
-     * 发布就绪结果保持错误兼容字段，并独立提供提醒及精确反例。
+     * 发布就绪结果保持错误兼容字段，并独立提供提醒及精确反例；health 是同一结果的可定位说明，不参与放行判断。
      * @author owlzhangfq@gmail.com
      */
-    public record Validation(List<String> errors, List<BranchCoverageAnalyzer.Diagnostic> branchDiagnostics) {
+    public record Validation(List<String> errors, List<BranchCoverageAnalyzer.Diagnostic> branchDiagnostics, DefinitionHealthCheck.Report health) {
         public Validation { errors = List.copyOf(errors); branchDiagnostics = List.copyOf(branchDiagnostics); }
     }
 
