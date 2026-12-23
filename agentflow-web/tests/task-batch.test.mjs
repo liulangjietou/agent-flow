@@ -99,7 +99,7 @@ test('实际请求响应丢失后只恢复原任务原键，恢复不发送批�
   try {
     globalThis.fetch = async (url, init) => {
       calls.push({ url, ...init }); if (calls.length === 1) throw new Error('lost')
-      return Response.json({ taskId: 'a', action: 'CLAIM', applicationStatus: 'IN_APPROVAL', version: 4 })
+      return Response.json({ taskId: 'a', action: 'CLAIM', applicationStatus: 'IN_APPROVAL', version: 4, auditEventId: 'audit' })
     }
     const batch = new TaskBatch(async id => task(id), api.taskAction)
     await batch.prepare('CLAIM', ['a', 'b'].map(item)); await batch.execute('核对后领取')
@@ -116,7 +116,7 @@ test('领取释放的 HTTP 200 空壳、串任务或错误版本不能计成功�
   globalThis.localStorage = { getItem: () => 'synthetic-batch-token' }
   for (const [index, invalid] of [{}, { taskId: 'other' }, { version: 3 }, { version: 5 }, { action: 'APPROVE' }, { applicationStatus: 'APPROVED' }].entries()) {
     const calls = []; bindAuthenticationActor({ tenantId: 'demo', userId: 'batch-invalid-' + index })
-    const valid = { taskId: 'a', action: 'RELEASE', version: 4, applicationStatus: 'IN_APPROVAL' }
+    const valid = { taskId: 'a', action: 'RELEASE', version: 4, applicationStatus: 'IN_APPROVAL', auditEventId: 'audit' }
     try {
       globalThis.fetch = async (_url, init) => { calls.push(init); return Response.json(calls.length === 1 ? (index === 0 ? {} : { ...valid, ...invalid }) : valid) }
       await assert.rejects(api.taskAction('a', { action: 'RELEASE', expectedVersion: 3, comment: '交还队列' }), e => e.code === 'RESPONSE_UNREADABLE')
